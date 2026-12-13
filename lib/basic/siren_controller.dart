@@ -3690,7 +3690,8 @@ class BasicController extends ChangeNotifier
 
   void _syncLiveUpdateLyrics(BasicMediaSessionAdapter media) {
     final List<BasicLyricLine> source = _state.lyrics;
-    final int offset = _state.lyricsOffsetMs + _state.lyricsGlobalOffsetMs;
+    final int offset =
+        (_state.lyricsOffsetMs + _state.lyricsGlobalOffsetMs).round();
     if (identical(source, _liveLyricsSource) && offset == _liveLyricsOffset) {
       return;
     }
