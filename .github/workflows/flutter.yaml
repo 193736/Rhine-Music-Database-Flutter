@@ -107,17 +107,53 @@ jobs:
         #   * 30.0.16248370 —— 编译 Qt native 库（与本地/output 真值一致）；
         #   * 28.2.13676358 —— Flutter Gradle 的 flutter.ndkVersion（android/app/build.gradle.kts
         #     的 ndkVersion = flutter.ndkVersion），缺了 AGP 会在 Gradle 阶段临时下载或失败。
+        #
+        # ANDROID-17 注意：截至 2026-12，官方 SDK 索引（repository2-3.xml stable /
+        # repository2-4.xml canary）里仍然没有 platforms;android-37（最高 36），
+        # 但存在 platforms;android-37.2 的归档。所以这里逐个安装、允许缺失，
+        # 再对 android-37 做两级兜底。
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
-          # ANDROID-17：app 模块 compileSdk=37，Qt 模块仍是 36，两套平台都要装。
-          sdkmanager --install \
+          for pkg in \
             "platforms;android-36" \
-            "platforms;android-37" \
             "build-tools;36.0.0" \
             "build-tools;37.0.0" \
             "ndk;30.0.16248370" \
-            "ndk;28.2.13676358"
+            "ndk;28.2.13676358"; do
+            sdkmanager --install "$pkg" > /dev/null 2>&1 || echo "::warning::sdkmanager 装不上 $pkg"
+          done
+
+          PLATFORM_DIR="${ANDROID_SDK_ROOT}/platforms/android-37"
+          if [ ! -f "${PLATFORM_DIR}/android.jar" ]; then
+            echo "::group::尝试从索引安装 platforms;android-37"
+            sdkmanager --channel=3 --install "platforms;android-37" 2>&1 | tail -n 5 || true
+            echo "::endgroup::"
+          fi
+
+          if [ ! -f "${PLATFORM_DIR}/android.jar" ]; then
+            echo "::warning::索引里没有 android-37，回退到 platform-37.2 归档改名"
+            TMP="$(mktemp -d)"
+            curl -fsSL --retry 3 -o "${TMP}/p.zip" \
+              "https://dl.google.com/android/repository/platform-37.2_r02.zip"
+            unzip -q "${TMP}/p.zip" -d "${TMP}/x"
+            SRC="$(dirname "$(find "${TMP}/x" -maxdepth 3 -name android.jar -print -quit)")"
+            echo "解出的平台目录: ${SRC}"
+            rm -rf "${PLATFORM_DIR}"
+            mkdir -p "${PLATFORM_DIR}"
+            cp -a "${SRC}/." "${PLATFORM_DIR}/"
+            # Gradle 按 <api-level> 匹配 compileSdk，把 37.2 的平台标记成 37
+            sed -i -E 's|<api-level>37\.2</api-level>|<api-level>37</api-level>|g; s|<api-level>37\.1</api-level>|<api-level>37</api-level>|g' \
+              "${PLATFORM_DIR}/package.xml" || true
+            sed -i -E 's|^AndroidVersion\.ApiLevel=.*|AndroidVersion.ApiLevel=37|; s|^Platform\.Version=.*|Platform.Version=17|; s|^Pkg\.Desc=.*|Pkg.Desc=Android SDK Platform 17|; s|^AndroidVersion\.PreviewSdkInt=.*|AndroidVersion.PreviewSdkInt=0|' \
+              "${PLATFORM_DIR}/source.properties" || true
+          fi
+
+          echo "::group::SDK 平台清单"
+          ls -1 "${ANDROID_SDK_ROOT}/platforms" || true
+          cat "${PLATFORM_DIR}/source.properties" || true
+          echo "::endgroup::"
+          test -f "${PLATFORM_DIR}/android.jar" || { echo "::error::android-37 平台仍然缺失"; exit 1; }
 
       - name: Install Qt for Android build dependencies
         run: |
