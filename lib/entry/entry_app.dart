@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../core/mode/mode_store.dart';
 import '../core/mode/mode_settings_controller.dart';
+import '../data/settings/live_update_preference.dart';
+import '../platform/live_update.dart';
 
 // [mode-launcher] ModeLauncher
 abstract interface class ModeLauncher {
@@ -101,6 +103,10 @@ class _EntryAppState extends State<EntryApp> {
       });
     }
     try {
+      // 流体云开关是 Flutter 侧独享的偏好（不在 panel/ 冻结契约里），而 FullMode 的
+      // 播放发生在 Qt Activity 里、没有 Flutter 界面可读它。所以每次启动任一模式前
+      // 先把值推给原生一次：推不进去也不影响进入模式（原生默认开启）。
+      await _applyLiveUpdatePreference();
       await widget.launcher.start(mode);
     } on Object catch (error) {
       if (!mounted) return;
@@ -109,6 +115,15 @@ class _EntryAppState extends State<EntryApp> {
       _launchingMode = null;
       _busy = false;
       setState(() {});
+    }
+  }
+
+  Future<void> _applyLiveUpdatePreference() async {
+    try {
+      final bool enabled = await LiveUpdatePreference().read();
+      await MethodChannelLiveUpdate().setEnabled(enabled);
+    } on Object {
+      // 读盘/通道失败都按"保持原生默认"处理，绝不阻断进入应用。
     }
   }
 

@@ -19,6 +19,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
+import '../platform/live_update.dart';
 import '../platform/media_session.dart';
 import 'platform_playback.dart';
 
@@ -90,7 +91,9 @@ class BasicMediaSessionAdapter {
     required this._commands,
     this._positionRefreshInterval = const Duration(milliseconds: 1000),
     DateTime Function()? clock,
-  })  : _clock = clock ?? DateTime.now {
+    LiveUpdatePort? liveUpdate,
+  })  : _clock = clock ?? DateTime.now,
+        _liveUpdate = liveUpdate {
     // 构造即订阅：ensureStarted 之前平台也可能已经排了动作（pendingActions）。
     _actions = _port.actions.listen(
       _onAction,
@@ -105,12 +108,14 @@ class BasicMediaSessionAdapter {
     required BasicMediaSessionCommands commands,
     Duration positionRefreshInterval = const Duration(milliseconds: 1000),
     DateTime Function()? clock,
+    LiveUpdatePort? liveUpdate,
   }) {
     return BasicMediaSessionAdapter(
       port: MethodChannelMediaSession(),
       commands: commands,
       positionRefreshInterval: positionRefreshInterval,
       clock: clock,
+      liveUpdate: liveUpdate,
     );
   }
 
@@ -120,6 +125,15 @@ class BasicMediaSessionAdapter {
   final BasicMediaSessionCommands _commands;
   final Duration _positionRefreshInterval;
   final DateTime Function() _clock;
+
+  /// 流体云 / 实时活动端口；null 表示这台宿主没有这条路（测试、桌面预览、非 Android）。
+  final LiveUpdatePort? _liveUpdate;
+
+  /// 当前曲目的歌词时间轴与偏移。原生侧直接二分查找，不再排序；
+  /// 这里保存的永远是已排序的不可变列表。
+  List<LiveUpdateLyric> _lyrics = const <LiveUpdateLyric>[];
+  int _lyricsOffsetMs = 0;
+  String _lyricsSignature = '';
 
   StreamSubscription<String>? _actions;
   MediaSessionState? _published;
@@ -230,6 +244,82 @@ class BasicMediaSessionAdapter {
     await _pump();
   }
 
+  /// 更换当前曲目的歌词时间轴（已按 startMs 升序）。
+  ///
+  /// 只有时间轴内容或偏移真的变了才回推：歌词在播放中途才异步到齐，而调用方
+  /// （BasicController 的每一次 publish）会高频调用本方法，这里按签名去重。
+  /// 时间轴本身不改播放语义，最坏情况只是云朵卡片上没有歌词行。
+  void setLyrics(List<LiveUpdateLyric> lines, {int offsetMs = 0}) {
+    final String signature = _lyricsSignatureOf(lines, offsetMs);
+    if (signature == _lyricsSignature) {
+      return;
+    }
+    _lyricsSignature = signature;
+    _lyrics = lines;
+    _lyricsOffsetMs = offsetMs;
+    final MediaSessionState? desired = _desired;
+    if (desired != null) {
+      _pushLiveUpdate(desired);
+    }
+  }
+
+  String _lyricsSignatureOf(List<LiveUpdateLyric> lines, int offsetMs) {
+    if (lines.isEmpty) {
+      return '0@' + offsetMs.toString();
+    }
+    final LiveUpdateLyric first = lines.first;
+    final LiveUpdateLyric last = lines.last;
+    return lines.length.toString() +
+        '@' +
+        offsetMs.toString() +
+        ':' +
+        first.startMs.toString() +
+        '/' +
+        first.text +
+        '/' +
+        last.startMs.toString() +
+        '/' +
+        last.text;
+  }
+
+  /// 用户开关：关掉后原生立即撤下云朵卡片，重新打开时按下一次同步重建。
+  ///
+  /// 这里不缓存"开/关"以外的状态：时间轴与在播身份都还在，重新打开不需要补数据。
+  Future<void> setLiveUpdateEnabled(bool enabled) async {
+    final LiveUpdatePort? port = _liveUpdate;
+    if (port == null) {
+      return;
+    }
+    try {
+      await port.setEnabled(enabled);
+    } catch (error) {
+      _lastError = error;
+    }
+  }
+
+  /// 把同一份状态附加播报给流体云；失败与拒绝都在端口内部吞掉，不影响媒体卡。
+  void _pushLiveUpdate(MediaSessionState state) {
+    final LiveUpdatePort? port = _liveUpdate;
+    if (port == null) {
+      return;
+    }
+    // 端口实现自己已吞掉通道异常；这里再兜一层，保证"实时活动失败"永远不会变成
+    // 一个未处理的 zone error，也不会打断调用方的播放链路。
+    final Future<void> pending = port.sync(
+      LiveUpdateState(
+        playing: state.playing,
+        positionMs: state.positionMs,
+        durationMs: state.durationMs,
+        title: state.title ?? '',
+        artist: state.artist ?? '',
+        album: state.album ?? '',
+        lyrics: _lyrics,
+        lyricsOffsetMs: _lyricsOffsetMs,
+      ),
+    );
+    unawaited(pending.catchError((Object _) {}));
+  }
+
   /// 显式停止：清空平台元数据与通知（前台服务本身由 native 生命周期决定）。
   Future<void> stop() async {
     if (_disposed) {
@@ -248,6 +338,8 @@ class BasicMediaSessionAdapter {
       _publishedId = '';
       _lastPublishAt = null;
       _lastError = null;
+      // 显式停止同样要撤掉云朵卡片：它与媒体卡展示的是同一份"在播内容"。
+      unawaited((_liveUpdate?.stop() ?? Future<void>.value()).catchError((Object _) {}));
     } catch (error) {
       // 没清干净就保留 _published：下一次 sync/stop 还能重试，而不是先抹掉去重记录。
       _lastError = error;
@@ -286,6 +378,11 @@ class BasicMediaSessionAdapter {
     } catch (error) {
       _lastError = error;
     }
+    try {
+      await _liveUpdate?.dispose();
+    } catch (error) {
+      _lastError = error;
+    }
   }
 
   /// 把"最新意图"发出去：同一时刻只有一个平台调用在飞，晚回值不覆盖更新的意图。
@@ -312,6 +409,8 @@ class BasicMediaSessionAdapter {
               _lastPublishAt = null;
               _lastError = null;
             }
+            // 没有在播内容就没有歌词/封面：云朵卡片一起撤下（原生侧幂等）。
+            unawaited((_liveUpdate?.stop() ?? Future<void>.value()).catchError((Object _) {}));
           } catch (error) {
             // 后端可能仍有旧元数据：保留 _published 让下一次 sync/stop 继续重试，
             // 而不是先把去重记录清空、再也没人去清那条通知。
@@ -332,6 +431,8 @@ class BasicMediaSessionAdapter {
             _publishedId = _desiredId;
             _lastPublishAt = _clock();
             _lastError = null;
+            // 与媒体卡同频（位置最多每秒一次）：原生再按 500ms 外推歌词行与进度。
+            _pushLiveUpdate(desired);
           }
         } catch (error) {
           _lastError = error;

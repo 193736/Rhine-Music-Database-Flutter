@@ -110,9 +110,12 @@ jobs:
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
+          # ANDROID-17：app 模块 compileSdk=37，Qt 模块仍是 36，两套平台都要装。
           sdkmanager --install \
             "platforms;android-36" \
+            "platforms;android-37" \
             "build-tools;36.0.0" \
+            "build-tools;37.0.0" \
             "ndk;30.0.16248370" \
             "ndk;28.2.13676358"
 

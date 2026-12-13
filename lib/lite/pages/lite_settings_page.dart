@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import '../../basic/basic_player_preferences.dart';
 import '../../basic/siren_controller.dart';
 import '../../data/settings/basic_settings_port.dart';
+import '../../data/settings/live_update_preference.dart';
+import '../../platform/live_update.dart';
 import '../../domain/account/login_controller.dart';
 import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
@@ -19,15 +21,21 @@ class LiteSettingsController extends ChangeNotifier {
     required this.port,
     required this.controller,
     this.playerPreferences,
-  });
+    LiveUpdatePreference? liveUpdatePreference,
+  }) : liveUpdatePreference =
+           liveUpdatePreference ?? LiveUpdatePreference();
 
   final BasicSettingsPort port;
   final BasicController controller;
   final BasicPlayerPreferences? playerPreferences;
 
+  /// 流体云开关的落盘入口（不进 `panel/` 冻结契约，见 live_update_preference.dart）。
+  final LiveUpdatePreference liveUpdatePreference;
+
   BasicSettingsPackageInfo package = BasicSettingsPackageInfo.unknown;
   String quality = '';
   double uiScale = 1;
+  bool liveUpdateEnabled = liveUpdateDefaultEnabled;
   bool loaded = false;
   bool busy = false;
   bool _disposed = false;
@@ -41,6 +49,11 @@ class LiteSettingsController extends ChangeNotifier {
     uiScale = _readUiScale(
       raw['${basicSettingsPreferencePrefix}lite-ui-scale'],
     );
+    liveUpdateEnabled = await liveUpdatePreference.read();
+    if (_disposed) return;
+    // 偏好要在第一次播放之前就推给原生：否则早播的那首歌仍会按"默认开"发卡片。
+    await controller.setLiveUpdateEnabled(liveUpdateEnabled);
+    if (_disposed) return;
     playerPreferences?.seed(raw);
     controller.resyncPreferences();
     controller.setDark(raw['${basicSettingsPreferencePrefix}theme'] == 'dark');
@@ -67,6 +80,23 @@ class LiteSettingsController extends ChangeNotifier {
   Future<bool> setUiScale(int percent) {
     final int normalized = _normalizeUiScale(percent);
     return _save('lite-ui-scale', '$normalized');
+  }
+
+  /// 开关流体云；写盘成功后再推给原生，避免界面显示"已关"但系统里还挂着卡片。
+  Future<bool> setLiveUpdateEnabled(bool enabled) async {
+    if (!loaded || busy || _disposed) return false;
+    busy = true;
+    notifyListeners();
+    try {
+      final bool written = await liveUpdatePreference.write(enabled);
+      if (!written || _disposed) return false;
+      liveUpdateEnabled = enabled;
+      await controller.setLiveUpdateEnabled(enabled);
+      return true;
+    } finally {
+      busy = false;
+      if (!_disposed) notifyListeners();
+    }
   }
 
   Future<bool> _save(String key, String value) async {
@@ -374,6 +404,31 @@ class LiteSettingsPage extends StatelessWidget {
             value: 'AUDIO',
             onTap: onAudioSettings,
           ),
+          LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-live-update'),
+            title: '流体云歌词',
+            subtitle: settings.liveUpdateEnabled
+                ? '播放时在实时活动里显示封面与当前歌词行'
+                : '已关闭，通知栏媒体控制不受影响',
+            value: settings.liveUpdateEnabled ? '开' : '关',
+            onTap: canEdit
+                ? () async {
+                    // 与其它行同样的重入语义：busy 窗口内静默忽略，结构不动。
+                    if (settings.busy) return;
+                    final bool ok = await settings.setLiveUpdateEnabled(
+                      !settings.liveUpdateEnabled,
+                    );
+                    if (context.mounted && !ok) _failure(context);
+                  }
+                : null,
+          ),
+          LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-live-update-demo'),
+            title: '实时活动测试',
+            subtitle: '跑一段 4 步演示，验证这台机器是否允许提升',
+            value: 'TEST',
+            onTap: canEdit ? () => _runLiveUpdateDemo(context) : null,
+          ),
           ?modeControl,
           const SizedBox(height: 28),
         ],
@@ -439,6 +494,24 @@ class LiteSettingsPage extends StatelessWidget {
     if (selected == null || selected == 0 || !context.mounted) return;
     final bool ok = await settings.setUiScale(selected);
     if (context.mounted && !ok) _failure(context);
+  }
+
+  /// 4 步演示：验证的正是「这台机器到底提不提升」，同时把排查顺序直接摊给用户。
+  Future<void> _runLiveUpdateDemo(BuildContext context) async {
+    final MethodChannelLiveUpdate port = MethodChannelLiveUpdate();
+    await port.demo();
+    if (!context.mounted) return;
+    final List<String> guidance = await port.guidance();
+    if (!context.mounted) return;
+    final String message = guidance.isEmpty
+        ? '演示已发送：状态栏出现进度卡片即表示系统允许提升'
+        : '演示已发送。若没有出现流体云，按以下顺序排查：\n' +
+              guidance.map((String step) => '· ' + step).join('\n');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 8)),
+      );
   }
 
   static void _failure(BuildContext context) {

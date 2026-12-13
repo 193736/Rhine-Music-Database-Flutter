@@ -17,6 +17,8 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.IBinder;
 
+import rhine.music.database.live.FullModeLiveUpdate;
+
 /**
  * 系统媒体控件的后端：MediaSession + MediaStyle 通知 + 音频焦点。
  *
@@ -99,6 +101,17 @@ public class RhineMediaService extends Service {
     }
 
     /**
+     * C++ 侧入口：歌词时间轴。
+     *
+     * 由 Host/LyricsController 在歌词文档加载、切歌、校准偏移时调用；json 形如
+     * {@code [[1200,"第一行"],[5400,"第二行"]]}，传 null 或空串表示这首歌没有同步歌词，
+     * 云朵卡片会退回"歌手 / 曲名"。不立刻发通知——下一次 {@link #update} 会把时间轴一起带上。
+     */
+    public static void setLyrics(String json, long offsetMs) {
+        FullModeLiveUpdate.setLyricsJson(json, offsetMs);
+    }
+
+    /**
      * C++ 侧入口：播放被清空（切页/停止）。服务与通知保持前台待机——这是应用保活的根：
      * 前台服务 + mediaPlayback 类型让系统在无播放时也不回收进程，下次打开立即可续播。
      * 只释放音频焦点（暂停/空闲时占着焦点会拦住其它应用出声）。
@@ -111,12 +124,17 @@ public class RhineMediaService extends Service {
         if (service != null) {
             service.publish();
         }
+        // 必须放在 publish() **之后**：publish() 会把实时活动按"暂停态"重发一次，
+        // 先撤再发就等于待机状态下又竖起一张云朵卡片。这里是"没有在播内容"的最终态。
+        FullModeLiveUpdate.stop();
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // 流体云 / 实时活动：与媒体卡同一份状态，只做附加显示。
+        FullModeLiveUpdate.attach(this);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
         session = new MediaSession(this, "RHINE MUSIC DATABASE");
@@ -205,6 +223,8 @@ public class RhineMediaService extends Service {
 
     @Override
     public void onDestroy() {
+        // 服务结束：撤下云朵卡片并释放 ticker，避免留下一条无人更新的常驻通知。
+        FullModeLiveUpdate.release();
         if (noisyReceiver != null) {
             unregisterReceiver(noisyReceiver);
             noisyReceiver = null;
@@ -255,6 +275,10 @@ public class RhineMediaService extends Service {
 
     /** 同步 PlaybackState、MediaMetadata 与通知；必须与 update 同线程（主线程）。 */
     private void publish() {
+        // 流体云先同步：它不依赖 MediaSession（会话为 null 时媒体卡本来就不显示，
+        // 但云朵卡片仍应如实反映"有没有在播"）。
+        FullModeLiveUpdate.update(playing, positionMs, durationMs, title, artist, album,
+                coverBitmap != null && !coverBitmap.isRecycled() ? coverBitmap : null);
         if (session == null) {
             return;
         }

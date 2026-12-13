@@ -16,6 +16,7 @@ import '../../domain/account/login_controller.dart';
 import '../../domain/collection/local_collection_store.dart';
 import '../../domain/mv/mv_controller.dart';
 import '../../domain/search/catalog_search.dart';
+import '../../platform/live_update.dart';
 import '../../platform/media_session.dart';
 import '../../plugin/plugin_manager.dart';
 import '../../domain/comments/comment_controller.dart';
@@ -100,6 +101,8 @@ class _LiteAppState extends State<LiteApp> {
     collections: _collections,
     preferences: _preferences,
     mediaSessionPort: MethodChannelMediaSession(),
+    // 流体云 / 实时活动：同一份在播状态另发一条进度型常驻通知（Android 16+ 才真正显示）。
+    liveUpdatePort: MethodChannelLiveUpdate(),
     indexPool: BasicLibraryIndexPool(),
     // [perf] 播放 tick 的 10Hz 进度只走窄通道（playbackPosition/lyricLineIndex），
     // 不再 notifyListeners 全树重建；列表滚动不再被播放进度拍打断。
