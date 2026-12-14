@@ -1831,9 +1831,9 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "discover") {
-        if (music.isSiren()) {
-            return;
-        }
+        // 以前对塞壬（内置平台）直接 return：底栏「发现」点下去毫无反馈，
+        // 用户只能判定为"按钮坏了"。现在一律打开发现页——没有数据时
+        // NativeHudDiscover 会画自己的空态/状态行，至少点得动、看得到原因。
         m_pendingDiscoverSection.clear();
         openModal("discover");
         if (!music.isLocal() && !m_responsive.compact()) {

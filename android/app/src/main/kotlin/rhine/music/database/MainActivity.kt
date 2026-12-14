@@ -3,6 +3,9 @@ package rhine.music.database
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.lang.ref.WeakReference
 import org.qtproject.qt.android.QtActivityBase
 
 /**
@@ -12,6 +15,8 @@ import org.qtproject.qt.android.QtActivityBase
  * already completed its entry/selection job before this component starts.
  */
 class MainActivity : QtActivityBase() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口。
         // 必须在 super.onCreate 之前：QtActivityBase 会在 super 里加载 Qt 库并启动原生应用。
@@ -39,6 +44,19 @@ class MainActivity : QtActivityBase() {
         RhineWindowBridge.configureWindow(this)
         try {
             RhineWindowBridge.resume()
+            // Surface 重建是异步的：onResume 这一次可能仍落在"窗口可见但表面未就绪"
+            // 的时间窗里（现象是有声音、没画面）。500ms 后再补一次 resume，
+            // 让就绪后的第一次绘制一定被排上；Activity 已销毁则自动失效。
+            val host = WeakReference(this)
+            mainHandler.postDelayed({
+                val activity = host.get() ?: return@postDelayed
+                if (activity.isFinishing || activity.isDestroyed) return@postDelayed
+                try {
+                    activity.window?.decorView?.requestApplyInsets()
+                    RhineWindowBridge.resume()
+                } catch (_: Throwable) {
+                }
+            }, 500L)
         } catch (_: Throwable) {
             // The native window is not registered yet during the first resume.
         }

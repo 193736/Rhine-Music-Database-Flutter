@@ -9,6 +9,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QTimer>
 #include <QWindow>
 #include <QtGlobal>
 #include <functional>
@@ -108,6 +109,21 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
         applyWindowShape();
         if (auto *quick = qobject_cast<QQuickWindow *>(guard.data())) {
             quick->setVisible(true);
+            // 从后台回来时 Activity 的 Surface 是异步重建的：只 setVisible(true)
+            // 有时会落在"平台窗口已可见但表面还没接上"的时间窗里，结果就是
+            // 有声音、没画面的黑屏。这里显式请求一帧，并在 400ms 后再补一次，
+            // 让"表面就绪"之后的第一次绘制一定被排上。
+            quick->update();
+            quick->requestUpdate();
+            QTimer::singleShot(400, quick, [pointer = QPointer<QQuickWindow>(quick)] {
+                auto *window = pointer.data();
+                if (!window) {
+                    return;
+                }
+                window->setVisible(true);
+                window->update();
+                window->requestUpdate();
+            });
         }
         engine->setVisible(true);
     };
