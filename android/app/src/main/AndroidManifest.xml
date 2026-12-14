@@ -14,6 +14,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 流体云 / 实时活动的**提升资格**（Android 16 起，非运行时权限，安装即授予）。
+         没有这条声明时，无论通知样式与 extra 怎么给，系统都不会把通知提升成 promoted
+         ongoing，也就不会有流体云卡片；声明在低版本系统上无副作用。
+         对应实现：rhine/music/database/live/MusicLiveUpdate.kt 的 setRequestPromotedOngoing
+         与 android.requestPromotedOngoing extra。 -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- media-kit WakeLockManager 在真实播放期间持有 PARTIAL_WAKE_LOCK。 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 相册写入（详情页长按封面保存）：API 29+ 走 MediaStore scoped storage

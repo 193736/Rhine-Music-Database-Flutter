@@ -47,6 +47,7 @@ import 'basic_index_worker.dart';
 import 'basic_media_session.dart';
 import 'basic_models.dart';
 import 'playback_reporter.dart';
+import '../platform/live_update.dart';
 import '../platform/media_session.dart';
 import 'platform_playback.dart';
 import 'siren_repository.dart';
@@ -119,6 +120,7 @@ class BasicController extends ChangeNotifier
     this._collections,
     this._collectionStore,
     MediaSessionPort? mediaSessionPort,
+    LiveUpdatePort? liveUpdatePort,
     BasicArtCache? artCache,
     PreferencePort? preferences,
     this._indexPool,
@@ -143,7 +145,11 @@ class BasicController extends ChangeNotifier
     // 测试、桌面预览）就没有这层，一切照旧。
     final MediaSessionPort? port = mediaSessionPort;
     if (port != null) {
-      _mediaSession = BasicMediaSessionAdapter(port: port, commands: this);
+      _mediaSession = BasicMediaSessionAdapter(
+        port: port,
+        commands: this,
+        liveUpdate: liveUpdatePort,
+      );
       // 封面落盘：系统通知只认本地文件（MediaSessionHost 用 BitmapFactory.decodeFile），
       // 而 SirenSong.cover 是远端 URL，所以必须有一层"URL -> 私有目录里的真实文件"。
       // 目录来自同一个端口的 cacheDirectory()；没有端口（widget 测试、桌面预览）就没有
@@ -3672,6 +3678,45 @@ class BasicController extends ChangeNotifier
         audio: _audio.state,
       ),
     );
+    _syncLiveUpdateLyrics(media);
+  }
+
+  /// 歌词时间轴的唯一来源：与 [_state.lyrics] 同一份列表（已按 startMs 升序）。
+  ///
+  /// 只在列表实例或偏移变化时才转换一次；[_syncMediaSession] 每个播放 tick 都会调用，
+  /// 逐拍重建几百行歌词会白白制造垃圾。
+  List<BasicLyricLine>? _liveLyricsSource;
+  int _liveLyricsOffset = 0;
+
+  void _syncLiveUpdateLyrics(BasicMediaSessionAdapter media) {
+    final List<BasicLyricLine> source = _state.lyrics;
+    final int offset =
+        (_state.lyricsOffsetMs + _state.lyricsGlobalOffsetMs).round();
+    if (identical(source, _liveLyricsSource) && offset == _liveLyricsOffset) {
+      return;
+    }
+    _liveLyricsSource = source;
+    _liveLyricsOffset = offset;
+    final List<LiveUpdateLyric> lines = <LiveUpdateLyric>[];
+    for (final BasicLyricLine line in source) {
+      final String text = line.text.trim();
+      if (text.isEmpty) {
+        continue;
+      }
+      lines.add(LiveUpdateLyric(startMs: line.startMs.round(), text: text));
+    }
+    // 原生侧直接二分时间轴、不做排序；LRC 正常有序，异常来源在这里兜底。
+    var sorted = true;
+    for (var i = 1; i < lines.length; i++) {
+      if (lines[i].startMs < lines[i - 1].startMs) {
+        sorted = false;
+        break;
+      }
+    }
+    if (!sorted) {
+      lines.sort((LiveUpdateLyric a, LiveUpdateLyric b) => a.startMs.compareTo(b.startMs));
+    }
+    media.setLyrics(lines, offsetMs: offset);
   }
 
   /// 把当前播放曲目的远端封面落成本地文件，成功后补一次上报。
@@ -3777,6 +3822,17 @@ class BasicController extends ChangeNotifier
         _artPath = '';
       }
     }());
+  }
+
+  /// 流体云 / 实时活动开关（设置页）。
+  ///
+  /// 只管"要不要在系统里显示那张卡片"，不触碰播放、媒体卡与歌词本身。
+  Future<void> setLiveUpdateEnabled(bool enabled) async {
+    final BasicMediaSessionAdapter? media = _mediaSession;
+    if (media == null || _disposed) {
+      return;
+    }
+    await media.setLiveUpdateEnabled(enabled);
   }
 
   Future<void> togglePlay() async {

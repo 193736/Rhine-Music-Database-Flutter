@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.media.session.MediaSession
 import android.os.Build
 import android.util.Log
+import rhine.music.database.live.MusicLiveUpdate
 
 /**
  * 原生媒体会话后端的共享状态与静态入口（Qt Android → Flutter 的 1:1 移植）。
@@ -256,6 +257,8 @@ object MediaSessionHost {
         positionMs = 0L
         clearMetadata()
         releaseFocus()
+        // 没有在播内容就没有可展示的歌词/封面：流体云通知也必须一起撤下。
+        MusicLiveUpdate.cancel()
         instance?.publish()
     }
 
@@ -328,6 +331,8 @@ object MediaSessionHost {
         // 没有下一个客户端了：sink 与在途动作一起丢弃（否则残留在 shutdown 后会一直重试）。
         commandSink = null
         pendingActions.clear()
+        // 前台服务即将结束：流体云的 ticker 与通知一并收掉，避免留下一条无人更新的常驻通知。
+        MusicLiveUpdate.release()
         instance?.stopForHostShutdown()
     }
 

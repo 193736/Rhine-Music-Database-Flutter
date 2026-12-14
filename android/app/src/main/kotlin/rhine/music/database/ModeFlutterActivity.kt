@@ -12,6 +12,7 @@ import rhine.music.database.lite.LiteAudioChannel
 import rhine.music.database.porting.GalleryChannel
 import rhine.music.database.porting.MediaKitChannel
 import rhine.music.database.porting.MediaSessionChannel
+import rhine.music.database.live.LiveUpdateChannel
 import rhine.music.database.porting.PluginBridgeChannel
 
 /** 两套宿主只共用非场景通道，业务 Activity 与返回路由各自独立。 */
@@ -38,6 +39,8 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         val application = applicationContext
         // 通知与媒体会话先装，BasicAudioChannel 仍拥有同一真实播放器。
         MediaSessionChannel.install(binaryMessenger, { this }, application, this)
+        // 流体云 / 实时活动：与媒体会话共用同一份播放状态，只做附加显示。
+        LiveUpdateChannel.install(binaryMessenger, application)
         MediaKitChannel.install(binaryMessenger, application, this)
         BasicAudioChannel.install(binaryMessenger) { this }
         BasicSettingsChannel.install(binaryMessenger, application)
@@ -52,6 +55,7 @@ abstract class ModeFlutterActivity : FlutterActivity() {
 
     override fun onDestroy() {
         MediaKitChannel.uninstall(this)
+        LiveUpdateChannel.uninstall()
         MediaSessionChannel.uninstall(this)
         messenger?.let { owner ->
             BasicAudioChannel.uninstall(owner)

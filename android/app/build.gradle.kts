@@ -81,11 +81,14 @@ if (releaseSigningMessage != null) {
 
 android {
     namespace = "rhine.music.database"
-    // DEDUP-43：SDK 三轴显式 pin 到 Qt 构建真值，不随 flutter.* 工具链漂移。
-    // 真值来源：output/android-build/Qt/android-build/gradle.properties
-    // （androidCompileSdkVersion / qtMinSdkVersion / qtTargetSdkVersion）。
-    // DEDUP-43：compileSdk 对齐 Qt androidCompileSdkVersion=android-36。
-    compileSdk = 36
+    // DEDUP-43：SDK 三轴显式 pin，不随 flutter.* 工具链漂移。
+    // ANDROID-17：compileSdk/targetSdk 从 36 提到 37（Android 17）。
+    //  - compileSdk 只影响本模块编译：升到 37 才能引用 API 37 的符号
+    //    （Notification.MetricStyle 等）。Qt 预编译产物仍按 36 生成，两者共存无冲突。
+    //  - targetSdk 37 会打开 Android 17 的行为变更（大屏方向/尺寸限制失效、MessageQueue
+    //    新实现、内存限制），移植说明与逐条处置见 docs/ANDROID.md 的「Android 17」一节。
+    //  - 需要 AGP 9.1+ 与 Android SDK Platform 37；本仓库 gradle/libs.versions.toml 已锁 AGP 9.1.0。
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -99,8 +102,10 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // DEDUP-43：minSdk 对齐 Qt qtMinSdkVersion=28（显式 pin，不随 flutter.* 漂移）。
         minSdk = 28
-        // DEDUP-43：targetSdk 对齐 Qt qtTargetSdkVersion=36（显式 pin，不随 flutter.* 漂移）。
-        targetSdk = 36
+        // DEDUP-43：targetSdk 曾经对齐 Qt qtTargetSdkVersion=36（显式 pin）。
+        // ANDROID-17：升到 37 是本仓自己的决定，不再跟随 Qt kit：Android 17 的
+        // 实时活动（流体云）与 16KB 页支持都以新 target 为默认路径。
+        targetSdk = 37
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`

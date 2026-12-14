@@ -68,6 +68,7 @@ import '../hud/scale/hud_scale.dart';
 import '../hud/protocol/hud_frame.dart';
 import '../scene/viewer_state.dart';
 import '../ui/layout/portrait_stage.dart';
+import '../platform/live_update.dart';
 import '../platform/media_session.dart';
 import 'basic_art_cache.dart';
 import 'basic_cover_images.dart';
@@ -389,11 +390,16 @@ class _BasicAppState extends State<BasicApp> {
         (widget.controller == null && widget.audio == null
             ? (kIsWeb ? null : MethodChannelMediaSession())
             : null);
+    // 流体云 / 实时活动与媒体端口同源：只在真平台装配里接通道，且只跟着 mediaPort 走
+    // （没有媒体会话就没有在播身份，单独开一条云朵通知没有意义）。
+    final LiveUpdatePort? liveUpdatePort =
+        mediaPort == null ? null : MethodChannelLiveUpdate();
     _controller =
         widget.controller ??
         BasicController(
           audio: _audio,
           mediaSessionPort: mediaPort,
+          liveUpdatePort: liveUpdatePort,
           indexPool: indexPool,
           // 播放器的窄偏好（play-history / play-mode）与设置页共用 `panel/` 键空间：
           // 这里的端口在 [_attachPlayerPreferences] 里灌入已存值，之后同步内存镜像

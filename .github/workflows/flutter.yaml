@@ -107,18 +107,75 @@ jobs:
         #   * 30.0.16248370 —— 编译 Qt native 库（与本地/output 真值一致）；
         #   * 28.2.13676358 —— Flutter Gradle 的 flutter.ndkVersion（android/app/build.gradle.kts
         #     的 ndkVersion = flutter.ndkVersion），缺了 AGP 会在 Gradle 阶段临时下载或失败。
+        #
+        # ANDROID-17 注意：官方 SDK 索引（repository2-3.xml stable / repository2-4.xml canary，
+        # 2026-12-08）里没有裸的 platforms;android-37，最高只到 36；Android 17 的平台在镜像里
+        # 是以 minor 命名预装的（android-37.0 / 37.1 / 37.2）。AGP 的 LocalRepoLoader 只认带
+        # package.xml 的平台目录，所以这里复制一份 minor 平台并改写包元数据成 android-37。
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager --install \
+          for pkg in \
             "platforms;android-36" \
             "build-tools;36.0.0" \
+            "build-tools;37.0.0" \
             "ndk;30.0.16248370" \
-            "ndk;28.2.13676358"
+            "ndk;28.2.13676358"; do
+            sdkmanager --install "$pkg" > /dev/null 2>&1 || echo "::warning::sdkmanager 装不上 $pkg"
+          done
+          
+          PLATFORM_DIR="${ANDROID_SDK_ROOT}/platforms/android-37"
+          
+          if [ ! -f "${PLATFORM_DIR}/package.xml" ]; then
+            # 1) 优先从镜像已有的 minor 平台复制（带 package.xml，AGP 能识别）
+            SRC=""
+            for cand in android-37.2 android-37.1 android-37.0 android-37.2-beta3 android-37.2-beta2 android-37.2-beta1; do
+              if [ -f "${ANDROID_SDK_ROOT}/platforms/${cand}/package.xml" ]; then
+                SRC="${ANDROID_SDK_ROOT}/platforms/${cand}"; break
+              fi
+            done
+            # 2) 兜底：官方归档
+            if [ -z "${SRC}" ]; then
+              echo "::warning::镜像里没有 android-37.x，回退到 platform-37.2 归档"
+              TMP="$(mktemp -d)"
+              curl -fsSL --retry 3 -o "${TMP}/p.zip" "https://dl.google.com/android/repository/platform-37.2_r02.zip"
+              unzip -q "${TMP}/p.zip" -d "${TMP}/x"
+              SRC="$(dirname "$(find "${TMP}/x" -maxdepth 3 -name android.jar -print -quit)")"
+            fi
+          
+            echo "用 ${SRC} 生成 android-37 平台"
+            rm -rf "${PLATFORM_DIR}"
+            cp -a "${SRC}" "${PLATFORM_DIR}"
+          
+            # Gradle/AGP 按 <api-level> 匹配 compileSdk，包路径也要改成 platforms;android-37
+            if [ -f "${PLATFORM_DIR}/package.xml" ]; then
+              sed -i -E \
+                -e 's|<api-level>[0-9.]*</api-level>|<api-level>37</api-level>|g' \
+                -e 's|path="platforms;android-[0-9.-]*[a-z0-9-]*"|path="platforms;android-37"|g' \
+                -e 's|<codename>[^<]*</codename>|<codename></codename>|g' \
+                "${PLATFORM_DIR}/package.xml" || true
+            fi
+            sed -i -E \
+              -e 's|^AndroidVersion\.ApiLevel=.*|AndroidVersion.ApiLevel=37|' \
+              -e 's|^Platform\.Version=.*|Platform.Version=17|' \
+              -e 's|^Pkg\.Desc=.*|Pkg.Desc=Android SDK Platform 17|' \
+              -e 's|^AndroidVersion\.PreviewSdkInt=.*|AndroidVersion.PreviewSdkInt=0|' \
+              "${PLATFORM_DIR}/source.properties" || true
+          fi
+          
+          echo "::group::SDK 平台清单"
+          ls -1 "${ANDROID_SDK_ROOT}/platforms" || true
+          grep -E "ApiLevel|Platform.Version|Pkg.Desc" "${PLATFORM_DIR}/source.properties" || true
+          test -f "${PLATFORM_DIR}/package.xml" || echo "::warning::android-37 缺 package.xml（AGP 可能认不出）"
+          echo "::endgroup::"
+          test -f "${PLATFORM_DIR}/android.jar" || { echo "::error::android-37 平台仍然缺失"; exit 1; }
 
       - name: Install Qt for Android build dependencies
         run: |
-          sudo apt-get update
+          # runner 镜像里的 packages.microsoft.com 源会偶发 403，导致整个 apt-get update 失败
+          # （run #10 就是这样挂在第 15 步）。它跟我们装的包无关，先摘掉这个源。
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* || true
+          sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install --yes --no-install-recommends \
             cmake ninja-build g++ perl file unzip
 
@@ -219,7 +276,22 @@ jobs:
         # → flutter build apk --split-per-abi。CI 不再内联这些命令，避免两边参数走偏。
         # 不提供签名材料：Gradle 会产出未签名 release，Flutter 工具再按 ABI 复制成
         # build/app/outputs/flutter-apk/app-arm64-v8a-release.apk（只此一片）。
-        run: npm run build:flutter:android
+        run: |
+          set -uo pipefail
+          # 网络抖动兜底：Gradle 解析插件/依赖时 portal 抖一下就会整条挂掉，
+          # 而 native 产物是增量的，重试一次只要几分钟。
+          for attempt in 1 2 3; do
+            echo "::group::build attempt ${attempt}/3"
+            if npm run build:flutter:android; then
+              echo '::endgroup::'
+              exit 0
+            fi
+            echo '::endgroup::'
+            echo "::warning::build attempt ${attempt} 失败，20 秒后重试"
+            sleep 20
+          done
+          echo '::error::build:flutter:android 连续 3 次失败'
+          exit 1
 
       # 只留一个 APK，并按 RMD-<versionCode>-android-arm64-v8a-unsigned 命名：
       # 产物名既是 apk 文件名，也是 artifact 名，下载下来的 zip 因此同名

@@ -7,8 +7,16 @@
 //
 // 这里给所有 settings / project（包括 included build 和 buildscript classpath）
 // 补齐官方仓库；项目自己的 settings/build.gradle 仍然可以声明更靠前的镜像。
+//
+// 2026-12-13 补充：run #6 在 `flutter build apk` 阶段报
+//   Plugin [id: 'org.gradle.kotlin.kotlin-dsl', version: '6.4.2'] was not found
+// 而同参数的 run #4 能过——此时只有 gradlePluginPortal() 一个来源能提供该 marker，
+// portal 抖动就会整条构建挂掉。所以额外把 plugins.gradle.org 的 maven 直连地址、
+// 阿里云 gradle-plugin 镜像排在前面，让解析有多路可选；workflow 侧再加重试兜底。
 
 def addRepositories = { repositoryHandler ->
+    repositoryHandler.maven { url = 'https://maven.aliyun.com/repository/gradle-plugin' }
+    repositoryHandler.maven { url = 'https://plugins.gradle.org/m2' }
     repositoryHandler.mavenCentral()
     repositoryHandler.google()
     repositoryHandler.gradlePluginPortal()
