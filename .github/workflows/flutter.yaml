@@ -172,7 +172,10 @@ jobs:
 
       - name: Install Qt for Android build dependencies
         run: |
-          sudo apt-get update
+          # runner 镜像里的 packages.microsoft.com 源会偶发 403，导致整个 apt-get update 失败
+          # （run #10 就是这样挂在第 15 步）。它跟我们装的包无关，先摘掉这个源。
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* || true
+          sudo apt-get update -o Acquire::Retries=3
           sudo apt-get install --yes --no-install-recommends \
             cmake ninja-build g++ perl file unzip
 
