@@ -812,6 +812,10 @@ void Engine::setVisible(bool value) {
         m_wheelDistance = 0;
         m_wheelRemainingDistance = 0;
         timer.stop();
+        qInfo().noquote() << "RHINE-VISIBLE false: frameTimer=" << timer.isActive()
+                          << "mediaTimer=" << mediaTimer.isActive()
+                          << "current=" << !app->music.player.current.isEmpty()
+                          << "loading=" << app->music.player.loading;
         m_waitingForScene = false;
         m_sleeping = true;
         // 隐藏期间不创建 GPU 资源：作废"等到一半"的等待，恢复后重新计时。
@@ -940,6 +944,19 @@ void Engine::setSceneLayer(SceneLayer layer) {
 }
 
 void Engine::pollMedia() {
+    {
+        // [diag] 临时：后台切歌排障——直接读蓝牙 logcat 看 poll 有没有跑、state 长什么样。
+        static int diagCount = 0;
+        if ((++diagCount % 5) == 0 || !m_visible) {
+            const auto &p = app->music.player;
+            qInfo().noquote() << "RHINE-POLL vis=" << m_visible << "timer=" << mediaTimer.isActive()
+                              << "playing=" << p.state.value("playing").toBool()
+                              << "pos=" << p.state.value("position").toInt()
+                              << "dur=" << p.state.value("duration").toInt()
+                              << "ended=" << p.state.value("ended").toInteger()
+                              << "loading=" << p.loading << "cur=" << !p.current.isEmpty();
+        }
+    }
     // 后台排障心跳：mediaTimer 由事件循环驱动，这条日志能证明（或证伪）后台事件循环
     // 是否仍在运转——「后台不切歌、控件失灵」的定位全靠它划界。
     if (QGuiApplication::applicationState() != Qt::ApplicationActive) {
