@@ -87,9 +87,23 @@ bool runNativeHostChecks(const QString &root);
 bool runNativeMusicChecks(const QString &root);
 
 /** 建立纯原生音乐、HUD 和场景状态；Qt 定时器只在输入或动画尚未收束时运行。 */
+Engine *Engine::instance = nullptr;
+
+#ifdef Q_OS_ANDROID
+#include <jni.h>
+// [bg] Java 侧 RhineMediaService 的 Handler 每秒调一次：退后台后 Qt 自己的定时器不派发，
+// 这条 JNI 直调（主线程）把「曲目结束 → 自动下一首」接回来。
+extern "C" JNIEXPORT void JNICALL Java_rhine_music_database_RhineMediaService_mediaTick(JNIEnv *, jclass) {
+    if (Engine::instance) {
+        Engine::instance->backgroundPoll();
+    }
+}
+#endif
+
 Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *connection,
                RenderCacheStorage *renderCache)
     : QObject(parent), host(path, offline, nullptr, false, connection), scene(path), m_glyphs(path) {
+    instance = this;
     // FSR3 抖动默认关闭；环境变量在进程启动时读取一次，运行期不再变化。
     m_jitterEnabled = qEnvironmentVariableIntValue("RHINE_JITTER") == 1;
     const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();

@@ -35,6 +35,13 @@ class Engine : public QObject {
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
   public:
+    // [bg] 退后台后 Qt 的定时器/队列不再被派发（实测：RHINE-POLL 停摆、按钮也失联）。
+    // Java 侧 RhineMediaService 的 Handler 每秒调一次 mediaTick() → backgroundPoll()，
+    // 把「曲目结束 → 下一首」从 Qt 事件循环里解耦出来。
+    static Engine *instance;
+    void backgroundPoll() {
+        pollMedia();
+    }
     enum class SceneLayer { Live, Frozen, Hidden };
     Engine(QString root, bool offline = false, QObject *parent = nullptr,
            PlaybackConnection *connection = nullptr, RenderCacheStorage *renderCache = nullptr);
