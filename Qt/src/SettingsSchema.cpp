@@ -153,11 +153,22 @@ bool officialVisible(const SettingsContext &context) {
     return PlatformFeatures::OfficialPlayback && context.music && !context.music->isLocal();
 }
 
-bool vsyncVisible(const SettingsContext &) {
-#if defined(Q_OS_DARWIN)
+// 移动端（Android/iOS 手机）没有"图形后端 / 渲染分辨率 / 垂直同步 / 抗锯齿"
+// 这些可选项：渲染路径由移动端固定，摆出来只会让人以为能调。桌面端保持原样。
+bool desktopRenderingVisible(const SettingsContext &) {
+#if RHINE_MOBILE
     return false;
 #else
     return true;
+#endif
+}
+
+bool vsyncVisible(const SettingsContext &context) {
+#if defined(Q_OS_DARWIN)
+    Q_UNUSED(context)
+    return false;
+#else
+    return desktopRenderingVisible(context);
 #endif
 }
 
@@ -213,11 +224,13 @@ QString effectiveAaMode(const SettingsContext &context) {
         .aaMode;
 }
 
-bool nonDarwinVisible(const SettingsContext &) {
+bool nonDarwinVisible(const SettingsContext &context) {
 #if defined(Q_OS_DARWIN)
+    Q_UNUSED(context)
     return false;
 #else
-    return true;
+    // 手机上没有可切换的 AA/超分档位，整组一并隐藏（msaa / aa-scale / fsr 都靠它）。
+    return desktopRenderingVisible(context);
 #endif
 }
 
@@ -235,7 +248,11 @@ bool fsrVisible(const SettingsContext &context) {
 }
 
 bool aaVisible(const SettingsContext &) {
+#if RHINE_MOBILE
+    return false;
+#else
     return RhineRender::SupportsRenderUpscaling;
+#endif
 }
 
 bool aaEnabled(const SettingsContext &context) {
@@ -1002,6 +1019,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .restartHint = QStringLiteral("重启生效"),
 #endif
              .choicesFor = graphicsChoices,
+             .visible = desktopRenderingVisible,
              .enabled = graphicsEnabled,
              .label = [](const SettingsContext &context, const SettingsValue &) {
                  return graphicsBackendLabel(context);
@@ -1048,6 +1066,7 @@ const QVector<SettingDescriptor> &descriptors() {
              // Android 的实际像素在 ScenePostProcess 里再乘 0.9（见 renderScaleLabel）。
              .defaultValue = QString::number(RhineRender::androidDefaultRenderScale()),
              .steps = {50, 60, 75, 90, 100, 125, 150, 200},
+             .visible = desktopRenderingVisible,
              .label = renderScaleLabel});
         add({.id = "aa-mode",
              .section = SectionId::Rendering,
