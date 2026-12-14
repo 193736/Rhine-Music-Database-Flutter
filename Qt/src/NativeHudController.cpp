@@ -1186,9 +1186,9 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "music:comments") {
-        if (!m_music->commentsAvailable()) {
-            return;
-        }
+        // 以前在这里 commentsAvailable() 为假就直接 return —— 对不支持评论的来源
+        // （塞壬等）就是"点了没反应"。现在一律打开评论面板：CommentsController::load
+        // 自己会把 status 设成 empty 并写消息「当前来源不支持歌曲评论」，有反馈。
         m_responsive.handleAction(value);
         commentsTrackKey = CommentsController::trackKey(m_music->current);
         commentsScroll = 0;
@@ -1451,9 +1451,7 @@ void NativeHud::action(QString value) {
     if (value.startsWith("tab:")) {
         const auto next = value.mid(4);
         if (next == "comments") {
-            if (!music.commentsAvailable()) {
-                return;
-            }
+            // 同上：不再静默 return，让评论页的空态把原因画出来。
             if (tab != "comments") {
                 commentsReturnTab = tab;
             }

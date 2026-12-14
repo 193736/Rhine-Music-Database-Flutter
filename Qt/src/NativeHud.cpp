@@ -707,7 +707,7 @@ NativeHud::LandscapePage NativeHud::landscapePage() const {
         if (m_music->current["kind"] != "song") {
             return LandscapePage::Collection;
         }
-        if (commentsMode && m_music->commentsAvailable() &&
+        if (commentsMode &&
             CommentsController::trackKey(m_music->current) == commentsTrackKey) {
             return LandscapePage::Comments;
         }
@@ -1172,8 +1172,8 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
 }
 /** 移动端只消费展示模型，不先生成再丢弃横屏 HUD。 */
 void NativeHud::drawMobile(double time, const QString &scope, double stageWidth) {
-    if (commentsMode && ((!m_music->commentsAvailable()) ||
-                         CommentsController::trackKey(m_music->current) != commentsTrackKey)) {
+    if (commentsMode &&
+        CommentsController::trackKey(m_music->current) != commentsTrackKey) {
         commentsMode = false;
     }
     auto mobile = sourceState();
