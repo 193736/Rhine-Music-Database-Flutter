@@ -58,10 +58,17 @@ class LiteFrostedPanel extends StatelessWidget {
   /// 颜色交给面板，透出来的色块才不会是脏灰。
   static const double _saturation = 1.18;
 
-  static ui.ImageFilter _filter(double blur) => ui.ImageFilter.compose(
-    outer: ui.ColorFilter.matrix(_saturationMatrix(_saturation)),
-    inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-  );
+  // [perf] 滤镜缓存：面板每次 build 都新建 ImageFilter.compose + 20 元素矩阵
+  // 会把一份"每帧都在变的图层参数"交给引擎，BackdropFilter 的图层缓存因此
+  // 每帧失效。面板只有 blur 一个可变参数（sigma），按 sigma 缓存即可，
+  // 视觉与原来逐像素一致。
+  static final Map<double, ui.ImageFilter> _filters = <double, ui.ImageFilter>{};
+
+  static ui.ImageFilter _filter(double blur) =>
+      _filters.putIfAbsent(blur, () => ui.ImageFilter.compose(
+            outer: ui.ColorFilter.matrix(_saturationMatrix(_saturation)),
+            inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+          ));
 
   static List<double> _saturationMatrix(double s) {
     const double lr = .213;

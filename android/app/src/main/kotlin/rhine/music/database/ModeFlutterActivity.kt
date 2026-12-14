@@ -23,10 +23,17 @@ abstract class ModeFlutterActivity : FlutterActivity() {
     private var modeChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口，不能直接起业务界面。
         if (!ModeLaunchSession.isAllowed(rhineMode)) {
-            ModeLaunchSession.startEntry(this)
-            return
+            // 系统还原任务栈（进程被回收后用户从最近任务/桌面回来）：持久化模式与本宿主
+            // 一致就原地恢复。绕回入口会把这个 Activity 留在"没调 super.onCreate"的
+            // 状态，而 LaunchTheme 的 windowBackground 是纯黑 —— 那就是黑屏。
+            val restored =
+                savedInstanceState != null && ModeLaunchSession.restore(this, rhineMode)
+            if (!restored) {
+                // 真正的冷启动/模式不符：回 Flutter 入口重新决定模式。
+                ModeLaunchSession.startEntry(this)
+                return
+            }
         }
         ModeLaunchSession.attach(this, rhineMode)
         super.onCreate(savedInstanceState)

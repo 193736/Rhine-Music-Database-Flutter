@@ -76,6 +76,10 @@ class LiteNavigation extends ChangeNotifier {
       _details.clear();
       _flightClosing = false;
       _slideClosing = false;
+      // [desync] 这里换了当前页却**不通知**时，壳层的 PageView 还停在旧页，
+      // 而 selectTab/go 又会因为"id 已经是当前页"提前返回 —— 底栏点上去没反应
+      // 就是这么来的。改了当前页就必须通知，让壳层把 PageView 对齐过来。
+      notifyListeners();
     }
   }
 
@@ -90,9 +94,18 @@ class LiteNavigation extends ChangeNotifier {
     go(candidates.first.id);
   }
 
+  /// 切到某页。
+  ///
+  /// 即使目标就是当前页也照样通知：壳层收到后会把 PageView 重新对齐到
+  /// [index]——只有通知才能自愈"当前页记录与可见页不一致"的状态
+  /// （否则底栏点在当前组上会永远是空操作）。
   void go(String id) {
     final int target = _pages.indexWhere((page) => page.id == id);
-    if (target < 0 || (id == _currentId && _details.isEmpty)) return;
+    if (target < 0) return;
+    if (id == _currentId && _details.isEmpty) {
+      notifyListeners();
+      return;
+    }
     _currentId = id;
     _details.clear();
     _flightClosing = false;

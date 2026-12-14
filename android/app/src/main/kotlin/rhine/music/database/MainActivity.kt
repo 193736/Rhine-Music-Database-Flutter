@@ -16,8 +16,14 @@ class MainActivity : QtActivityBase() {
         // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口。
         // 必须在 super.onCreate 之前：QtActivityBase 会在 super 里加载 Qt 库并启动原生应用。
         if (!ModeLaunchSession.isAllowed(RhineMode.FULL)) {
-            ModeLaunchSession.startEntry(this)
-            return
+            // 同上：任务栈被系统还原时原地恢复，不回入口（否则只剩纯黑窗口，
+            // 且 Qt 库根本没加载，用户看到的就是"进后台再回来黑屏"）。
+            val restored =
+                savedInstanceState != null && ModeLaunchSession.restore(this, RhineMode.FULL)
+            if (!restored) {
+                ModeLaunchSession.startEntry(this)
+                return
+            }
         }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         // A previous embedded run could have exported this process-wide flag.
