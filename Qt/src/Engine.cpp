@@ -951,9 +951,13 @@ void Engine::pollMedia() {
     }
     app->poll(clock.elapsed() / 1000.0, true);
     const auto &player = app->music.player;
-    const bool waitingOrPlaying = player.state["requested"].toBool() || player.state["playing"].toBool() ||
-                                  player.state["buffering"].toBool();
-    const bool active = player.loading || (waitingOrPlaying && player.state["error"].toString().isEmpty());
+    // [bg] 只要队列里还挂着一首歌就继续心跳（哪怕它刚播完或处于暂停）。
+    // 曲目结束不是靠"位置>=时长"判断的，而是后端在 state["ended"] 里递增一个
+    // 计数器；而"playing 先变 false、ended 晚一拍到"的时序在熄屏/后台很常见。
+    // 旧判据只看 playing/requested，那一刻就认定"没有活动"把 mediaTimer 停掉，
+    // ended 于是永远没人读 —— 前台时帧循环还在 poll 所以看不出来，熄屏就停在
+    // 原曲末尾。1Hz 轮询比"漏掉一次结束"便宜得多。
+    const bool active = player.loading || !player.current.isEmpty();
     if (active && !mediaTimer.isActive()) {
         mediaTimer.start();
     }
