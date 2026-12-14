@@ -28,6 +28,45 @@ public final class RhineWindowBridge {
 
     public static native void resume();
 
+    /** 原生侧真正 present 过的帧数（QQuickWindow::frameSwapped 计数）。 */
+    public static native int frameTicks();
+
+    /** 整个进程只允许自救重建一次，避免"重建后依旧不画"变成无限循环。 */
+    private static int rebuilds = 0;
+
+    /**
+     * onResume 之后一段时间内一帧都没画出来 → 重建 Activity。
+     *
+     * 现场是"有声音、全黑"：进程活着、播放继续，但 Qt 的窗口表面从后台回来之后
+     * 再没接上，setVisible/update/二次 resume 都唤不醒它。唯一的自救是让系统
+     * 重新走一遍 Activity 生命周期（Qt 会重新 init 窗口与渲染线程）。
+     * 注意：只在"确实没帧"时动手，正常恢复不会触发。
+     */
+    public static void verifyFramesAfterResume(Activity activity, int before) {
+        if (activity == null) {
+            return;
+        }
+        final WeakReference<Activity> host = new WeakReference<>(activity);
+        MAIN.postDelayed(() -> {
+            final Activity current = host.get();
+            if (current == null || current.isFinishing() || current.isDestroyed()) {
+                return;
+            }
+            int now;
+            try {
+                now = frameTicks();
+            } catch (Throwable error) {
+                return; // 原生没链接上：不要因此重建
+            }
+            if (now != before || rebuilds >= 1) {
+                return;
+            }
+            rebuilds += 1;
+            android.util.Log.w("RhineWindow", "resume 后 1.8s 无新帧，重建 Activity 以恢复 Qt 表面");
+            current.recreate();
+        }, 1800L);
+    }
+
     /**
      * Draw edge to edge in immersive mode. System bars stay hidden and are revealed
      * temporarily by an edge swipe. This is called by both the Activity lifecycle

@@ -11,11 +11,17 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QWindow>
+#include <atomic>
 #include <QtGlobal>
 #include <functional>
 
 namespace {
 std::function<void()> resumeWindow;
+
+// 帧心跳：只有真正 present 过一帧才会 +1。Java 侧的 MainActivity 在 onResume
+// 后等一小段时间比对它——没变说明 Surface 没接上（有声音、全黑的现场），
+// 这时候只有重建 Activity 能把 Qt 的窗口/渲染线程从死状态里救回来。
+std::atomic<int> frameTicks{0};
 
 void updateAndroidRenderOrientation(QWindow *window) {
     const int width = window->width();
@@ -58,6 +64,10 @@ void revealAndroidSystemBars() {
  * the same Activity. MainActivity::onResume calls this JNI entrypoint so the
  * native window is restored directly after the modal returns.
  */
+extern "C" JNIEXPORT jint JNICALL Java_rhine_music_database_RhineWindowBridge_frameTicks(JNIEnv *, jclass) {
+    return frameTicks.load(std::memory_order_relaxed);
+}
+
 extern "C" JNIEXPORT void JNICALL Java_rhine_music_database_RhineWindowBridge_resume(JNIEnv *, jclass) {
     QMetaObject::invokeMethod(
         qApp,
@@ -127,6 +137,10 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
         }
         engine->setVisible(true);
     };
+    if (auto *quick = qobject_cast<QQuickWindow *>(window)) {
+        QObject::connect(quick, &QQuickWindow::frameSwapped, quick,
+                         [] { frameTicks.fetch_add(1, std::memory_order_relaxed); });
+    }
     updateAndroidRenderOrientation(window);
     QObject::connect(window, &QWindow::widthChanged, window,
                      [window] { updateAndroidRenderOrientation(window); });

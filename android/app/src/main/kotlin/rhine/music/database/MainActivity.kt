@@ -47,6 +47,16 @@ class MainActivity : QtActivityBase() {
             // Surface 重建是异步的：onResume 这一次可能仍落在"窗口可见但表面未就绪"
             // 的时间窗里（现象是有声音、没画面）。500ms 后再补一次 resume，
             // 让就绪后的第一次绘制一定被排上；Activity 已销毁则自动失效。
+            // 回来之后如果 1.8s 内一帧都没有画出来，说明 Qt 表面从后台回来就没接上
+            // （有声音、全黑的现场），此时只能重建 Activity 自救。
+            val frames = try {
+                RhineWindowBridge.frameTicks()
+            } catch (_: Throwable) {
+                -1
+            }
+            if (frames >= 0) {
+                RhineWindowBridge.verifyFramesAfterResume(this, frames)
+            }
             val host = WeakReference(this)
             mainHandler.postDelayed({
                 val activity = host.get() ?: return@postDelayed
