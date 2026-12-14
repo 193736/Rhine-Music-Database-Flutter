@@ -1001,6 +1001,10 @@ const QVector<SettingDescriptor> &descriptors() {
              .maximum = 100,
              .step = 10,
              .label = archiveMaskLabel});
+        // 手机端没有这些桌面渲染选项：整组行都不编译进去（不只是隐藏）。
+        // 渲染器自身的移动默认值（androidDefaultRenderScale 等）保持不变，
+        // 只去掉"可调"的 UI 与对应动作。
+#if !RHINE_MOBILE
         add({.id = "graphics-backend",
              .section = SectionId::Rendering,
              .kind = SettingKind::Choice,
@@ -1146,6 +1150,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .step = 10,
              .visible = fsrVisible,
              .label = percentLabel});
+#endif
 
         add({.id = "fg",
              .section = SectionId::Rendering,
