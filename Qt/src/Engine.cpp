@@ -1017,7 +1017,11 @@ void Engine::tick() {
 #ifdef Q_OS_WIN
     const bool limitHudTicks = true;
 #else
-    const bool limitHudTicks = compact;
+    // [perf] 触屏设备（手机/平板）一律按显示刷新率节拍走。
+    // 之前只有 compact（竖屏）成立，手机横屏会落到"不限节拍"分支：帧被 pacing
+    // 跳过时退化成 1ms 定时器轮询，主线程白白唤醒、和渲染线程抢 CPU，
+    // 表现就是横屏比竖屏更容易掉帧。Windows 早就这么做了。
+    const bool limitHudTicks = compact || PlatformFeatures::TouchInterface;
 #endif
     qint64 displayPeriodNs = 0;
     if (limitHudTicks) {
