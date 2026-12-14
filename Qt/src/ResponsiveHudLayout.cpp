@@ -558,8 +558,26 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     }
 
     const double top = c.contentBottom;
-    c.fill({0, top, 393, m_height - top}, c.paper);
-    c.fill({0, top, 393, .6}, c.line);
+    // [floating] 悬浮底栏：不再通栏贴边，改成一块左右各留 12pt、圆角 26、
+    // 底部让出手势区的玻璃板。内部几何全部沿用原来的刻度（图标 20 / 中文 13 /
+    // 副标签 7），只把"底板 + 裁切"换掉，所以观感不变、位置浮起来。
+    constexpr double dockInset = 12.;
+    const double dockBottom = m_height - BottomGestureInset - 4.;
+    const QRectF dock(dockInset, top, 393. - 2. * dockInset, std::max(0., dockBottom - top));
+    c.save();
+    c.clip(dock);
+    // 纸面压到 94%：透出一点下面的列表，才像浮在内容上而不是一块实心板。
+    QJsonArray dockPaper = c.paper;
+    if (dockPaper.size() >= 4) {
+        dockPaper[3] = .94;
+    }
+    c.roundedFill(dock, 26., dockPaper);
+    // 受光顶边：一条 1.2pt 的亮色圆角线，玻璃"有厚度"就靠它。
+    QJsonArray gloss = c.line;
+    if (gloss.size() >= 4) {
+        gloss[3] = .55;
+    }
+    c.roundedFill(QRectF(dock.x() + 14., dock.y() + .6, dock.width() - 28., 1.2), 1., gloss);
     const double fraction =
         m_player.durationMs > 0 ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.) : 0;
     if (immersive) {
@@ -638,6 +656,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         }
     }
     c.field("playerBounds", {0, top, 393, m_height - top});
+    c.restore();
 }
 QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     if (!m_compact) {
