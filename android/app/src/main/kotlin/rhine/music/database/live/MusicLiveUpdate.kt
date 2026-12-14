@@ -33,6 +33,27 @@ import rhine.music.database.porting.MediaSessionHost
  * 线程：所有入口都必须在主线程（MethodChannel 回调、服务生命周期都在主线程）。
  */
 object MusicLiveUpdate {
+    // [actions] 通知上的控制按钮（上一曲 / 暂停·播放 / 下一曲）发给哪个 Service：
+    //   Lite（Flutter）→ MediaPlaybackService
+    //   Full（Qt）     → RhineMediaService
+    // 两边动作字符串一致（rhine.media.PLAY/PAUSE/NEXT/PREV），只有 Host 类不同。
+    // 之前写死 MediaPlaybackService：Full 模式下按钮指向 Lite 的服务（根本没在跑），
+    // 所以点了毫无反应。
+    @Volatile private var actionTarget: Class<*> = MediaPlaybackService::class.java
+    @Volatile private var actionAvailable: () -> Boolean = { !MediaSessionHost.isIdle() }
+
+    /** Full 模式（Qt）的媒体动作宿主。 */
+    fun useFullModeActions() {
+        actionTarget = Class.forName("rhine.music.database.RhineMediaService")
+        actionAvailable = { true }
+    }
+
+    /** Lite 模式：动作发给 Flutter 侧的 MediaPlaybackService，空闲时不挂按钮。 */
+    fun useLiteModeActions() {
+        actionTarget = MediaPlaybackService::class.java
+        actionAvailable = { !MediaSessionHost.isIdle() }
+    }
+
 
     private const val TAG = "RhineLiveUpdate"
 
@@ -371,7 +392,15 @@ object MusicLiveUpdate {
         }
 
         // 云朵卡片上通常只渲染图标+文案，这里的按钮是通知栏展开态的控制面。
-        if (!MediaSessionHost.isIdle()) {
+        if (actionAvailable()) {
+            builder.addAction(
+                action(
+                    context,
+                    MediaSessionHost.ACTION_PREV,
+                    "上一曲",
+                    android.R.drawable.ic_media_previous,
+                )
+            )
             builder.addAction(
                 action(
                     context,
@@ -393,7 +422,7 @@ object MusicLiveUpdate {
     }
 
     private fun action(context: Context, action: String, label: String, icon: Int): Notification.Action {
-        val intent = Intent(context, MediaPlaybackService::class.java).setAction(action)
+        val intent = Intent(context, actionTarget).setAction(action)
         val pending = PendingIntent.getService(
             context,
             action.hashCode() xor 0x4c495645,

@@ -36,6 +36,9 @@ object FullModeLiveUpdate {
     @JvmStatic
     fun attach(context: Context) {
         MusicLiveUpdate.attach(context)
+        // 通知上的控制按钮要发给 Full 的媒体服务（RhineMediaService），
+        // 不能再走 Lite 的 MediaPlaybackService。
+        MusicLiveUpdate.useFullModeActions()
     }
 
     /**
