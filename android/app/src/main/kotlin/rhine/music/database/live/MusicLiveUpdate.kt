@@ -297,6 +297,9 @@ object MusicLiveUpdate {
             // 不把"秒"放进 key：位置每秒都变，但通知只在行切换或进度百分比变化时才有可见差异。
             append('|').append(lineIndex)
             append('|').append(percent)
+            // [cover] 封面也必须进 key：换曲后位图经常晚一拍才到（title 早已变了，
+            // 而这时 key 其余部分完全相同）——不含封面就会永远停在上一张专辑图。
+            append('|').append(System.identityHashCode(currentCover()))
         }
         if (!force && key == lastRenderKey) {
             return
