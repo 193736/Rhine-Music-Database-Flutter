@@ -125,6 +125,13 @@ function prepareResources() {
     fs.cpSync('MusicBridge/plugins', path.join(bridge, 'plugins'), {
         recursive: true,
     });
+    // 构建期第三方插件（local-plugins）：bundle-bridge → package-resources → Android assets。
+    // 之前只复制 plugins（descriptor），本地插件从不进包，worker 的 local-plugins 扫描永远为空。
+    if (fs.existsSync('MusicBridge/local-plugins')) {
+        fs.cpSync('MusicBridge/local-plugins', path.join(bridge, 'local-plugins'), {
+            recursive: true,
+        });
+    }
 
     const dependencyHash = createHash('sha256')
         .update(fs.readFileSync(path.join(bridge, 'package.json')))

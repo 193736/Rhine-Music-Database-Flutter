@@ -23,7 +23,9 @@ class ProviderAssetLoader {
   static const String builtinDescriptorDirectory = 'MusicBridge/plugins/descriptors';
 
   /// 内置 descriptor 的 id 列表（与 `MusicBridge/plugins/descriptors/` 下的文件名一致）。
-  static const List<String> builtinIds = <String>['siren', 'local'];
+  /// `bodian` 是随包携带的第三方插件（见 provider_registry 的 bundledPluginProviderIds）：
+  /// descriptor 从 assets 读，网关按插件（PluginGateway）处理。
+  static const List<String> builtinIds = <String>['siren', 'local', 'bodian'];
 
   /// 读一份 JSON asset；缺失返回 null（Qt 里缺 descriptor 也只是少一个平台，不崩）。
   Future<Map<String, Object?>?> readJson(String assetPath) async {

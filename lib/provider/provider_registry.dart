@@ -1,6 +1,12 @@
 // [file] provider_registry.dart - 区块索引: [provider-registry]
 import 'provider_descriptor.dart';
 
+/// 随包携带的第三方插件平台（构建期打进 `MusicBridge/local-plugins`）。
+///
+/// descriptor 来自 assets 的内置描述符目录，但不属于核心内置来源：
+/// 网关必须按插件处理（`userInstalled == true` → PluginGateway）。
+const Set<String> bundledPluginProviderIds = <String>{'bodian'};
+
 // [provider-registry] ProviderRegistry
 /// 平台注册表（Qt `ProviderRegistry` 的纯数据面投影）。
 ///
@@ -38,7 +44,11 @@ class ProviderRegistry {
     final Map<String, ProviderDescriptor> table = <String, ProviderDescriptor>{};
     for (final Map<String, Object?> json in builtins) {
       try {
-        final ProviderDescriptor descriptor = ProviderDescriptor.parse(json);
+        final String builtinId = '${json['id'] ?? ''}';
+        final ProviderDescriptor descriptor = ProviderDescriptor.parse(
+          json,
+          userInstalled: bundledPluginProviderIds.contains(builtinId),
+        );
         table[descriptor.id] = descriptor;
       } on ProviderDescriptorError catch (error) {
         onRejected?.call('${json['id'] ?? '?'}', error.message);

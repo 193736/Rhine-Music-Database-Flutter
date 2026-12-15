@@ -1,0 +1,117 @@
+{
+    "schemaVersion": 2,
+    "apiVersion": "2.0",
+    "id": "bodian",
+    "version": "1.0.0",
+    "kind": "third-party",
+    "publisher": "Rhine Music (protocol: CharlesPikachu/musicdl)",
+    "requiresHost": ">=2.0 <3.0",
+    "license": "PolyForm-Noncommercial-1.0.0",
+    "attribution": "Bodian (Kuwo) protocol ported from CharlesPikachu/musicdl musicdl/modules/sources/bodian.py under PolyForm Noncommercial 1.0.0.",
+    "entry": {
+        "file": "index.cjs"
+    },
+    "runtime": {
+        "hosting": [
+            "module"
+        ],
+        "mobileBundled": true,
+        "diagnosticsOrdinal": 30
+    },
+    "display": {
+        "name": "波点音乐",
+        "label": "BODIAN",
+        "detail": "酷我波点 · 搜歌即播",
+        "order": 20
+    },
+    "library": {
+        "columns": [
+            "搜索结果"
+        ],
+        "lanes": 1,
+        "likedModel": "likedIDs",
+        "playlistNameMaxLength": 40,
+        "playlistEditableRule": "owned",
+        "dirIdRange": [
+            1,
+            99
+        ]
+    },
+    "search": {
+        "enabled": true,
+        "maxQueryLength": 60,
+        "suggest": false,
+        "parseLinks": false
+    },
+    "quality": {
+        "default": "flac",
+        "options": [
+            {
+                "id": "flac",
+                "label": "无损 FLAC",
+                "tier": "lossless"
+            },
+            {
+                "id": "mp3_320",
+                "label": "高品质 MP3 320K",
+                "tier": "hq"
+            },
+            {
+                "id": "mp3_128",
+                "label": "标准 MP3 128K",
+                "tier": "standard"
+            }
+        ]
+    },
+    "capabilities": {
+        "search": true,
+        "suggest": false,
+        "resolveLink": false,
+        "detail": false,
+        "playback": true,
+        "preview": false,
+        "lyrics": false,
+        "account": false,
+        "login": false,
+        "vip": false,
+        "discover": false,
+        "categories": false,
+        "userPlaylists": false,
+        "likedSongs": false,
+        "likedAlbums": false,
+        "mv": false,
+        "officialPlayback": false,
+        "alternativeSource": false
+    },
+    "operations": {
+        "search": true,
+        "songs": true,
+        "playback": true
+    },
+    "media": {
+        "hosts": [
+            "kuwo.cn",
+            "*.kuwo.cn"
+        ],
+        "alternativeHosts": [],
+        "coverHosts": [
+            "kuwo.cn",
+            "*.kuwo.cn"
+        ],
+        "allowHttp": false,
+        "schemePolicy": "https"
+    },
+    "cache": {
+        "namespace": "bodian",
+        "version": "1.0.0-1",
+        "ttlByOperation": {
+            "search": 900,
+            "songs": 86400
+        },
+        "ttlByRoute": {},
+        "diskOperations": [],
+        "disk": "guest",
+        "maxEntries": 32,
+        "invalidateOn": []
+    }
+}
