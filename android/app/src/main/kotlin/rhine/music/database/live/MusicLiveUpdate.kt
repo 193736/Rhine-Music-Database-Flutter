@@ -203,6 +203,11 @@ object MusicLiveUpdate {
      * 避免 Dart 的 10Hz 节拍每次都跨进程发一条通知。
      */
     fun update(state: State) {
+        // [用户选择] 去掉云朵卡（ProgressStyle 通知 id=2），只保留系统媒体卡。
+        if (posted) {
+            cancel()
+        }
+        return
         val context = appContext ?: return
         if (!enabled || !LiveUpdateController.isSupported()) {
             // 不支持的系统上不发第二条通知：那只会变成媒体卡下方的一条重复常驻通知。
