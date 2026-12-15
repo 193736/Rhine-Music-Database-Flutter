@@ -3,6 +3,9 @@ package rhine.music.database
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import java.lang.ref.WeakReference
 import org.qtproject.qt.android.QtActivityBase
 
 /**
@@ -12,12 +15,20 @@ import org.qtproject.qt.android.QtActivityBase
  * already completed its entry/selection job before this component starts.
  */
 class MainActivity : QtActivityBase() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口。
         // 必须在 super.onCreate 之前：QtActivityBase 会在 super 里加载 Qt 库并启动原生应用。
         if (!ModeLaunchSession.isAllowed(RhineMode.FULL)) {
-            ModeLaunchSession.startEntry(this)
-            return
+            // 同上：任务栈被系统还原时原地恢复，不回入口（否则只剩纯黑窗口，
+            // 且 Qt 库根本没加载，用户看到的就是"进后台再回来黑屏"）。
+            val restored =
+                savedInstanceState != null && ModeLaunchSession.restore(this, RhineMode.FULL)
+            if (!restored) {
+                ModeLaunchSession.startEntry(this)
+                return
+            }
         }
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         // A previous embedded run could have exported this process-wide flag.
@@ -33,6 +44,29 @@ class MainActivity : QtActivityBase() {
         RhineWindowBridge.configureWindow(this)
         try {
             RhineWindowBridge.resume()
+            // Surface 重建是异步的：onResume 这一次可能仍落在"窗口可见但表面未就绪"
+            // 的时间窗里（现象是有声音、没画面）。500ms 后再补一次 resume，
+            // 让就绪后的第一次绘制一定被排上；Activity 已销毁则自动失效。
+            // 回来之后如果 1.8s 内一帧都没有画出来，说明 Qt 表面从后台回来就没接上
+            // （有声音、全黑的现场），此时只能重建 Activity 自救。
+            val frames = try {
+                RhineWindowBridge.frameTicks()
+            } catch (_: Throwable) {
+                -1
+            }
+            if (frames >= 0) {
+                RhineWindowBridge.verifyFramesAfterResume(this, frames)
+            }
+            val host = WeakReference(this)
+            mainHandler.postDelayed({
+                val activity = host.get() ?: return@postDelayed
+                if (activity.isFinishing || activity.isDestroyed) return@postDelayed
+                try {
+                    activity.window?.decorView?.requestApplyInsets()
+                    RhineWindowBridge.resume()
+                } catch (_: Throwable) {
+                }
+            }, 500L)
         } catch (_: Throwable) {
             // The native window is not registered yet during the first resume.
         }

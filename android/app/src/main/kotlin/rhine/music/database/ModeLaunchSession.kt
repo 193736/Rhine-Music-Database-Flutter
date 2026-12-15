@@ -39,6 +39,21 @@ internal object ModeLaunchSession {
 
     fun isAllowed(mode: RhineMode): Boolean = allowed == mode
 
+    /**
+     * 系统在进程重建后还原任务栈时（`savedInstanceState != null`），业务宿主是用户
+     * 真正打开过的那个，应当**直接恢复**，而不是先弹回 Flutter 入口。
+     *
+     * 原路径（startEntry + 不调用 super.onCreate）会让这个 Activity 只剩
+     * LaunchTheme 的纯黑 windowBackground —— 返回桌面再进来就是一片黑屏。
+     * 只在"持久化模式 == 当前宿主模式"时放行：用户在设置里换过模式后，旧宿主
+     * 不该被还原回来。
+     */
+    fun restore(activity: Activity, mode: RhineMode): Boolean {
+        if (LiteModeStore(activity).read() != ModeSelection.Selected(mode)) return false
+        attach(activity, mode)
+        return true
+    }
+
     fun attach(activity: Activity, mode: RhineMode) {
         allow(mode)
         host = WeakReference(activity)
