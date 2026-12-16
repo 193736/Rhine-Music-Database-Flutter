@@ -15,7 +15,9 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 import rhine.music.database.live.FullModeLiveUpdate;
 
@@ -44,6 +46,12 @@ public class RhineMediaService extends Service {
 
     /** 由 C++ 实现（AndroidMediaSession.cpp），把动作队列回 Qt 事件循环。 */
     private static native void mediaAction(String action);
+
+    /** [bg] 退后台后 Qt 的定时器不派发：由主线程 Handler 每秒直调一次 C++ poll。 */
+    private static native void mediaTick();
+
+    private final Handler backgroundTicker = new Handler(Looper.getMainLooper());
+    private Runnable backgroundTickRunnable;
 
     private static RhineMediaService instance;
     private static MediaSession session;
@@ -133,6 +141,20 @@ public class RhineMediaService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        // [bg] 熄屏/后台时 Qt 的 QTimer 与 queued 调用都不再派发（实测 RHINE-POLL 停摆、
+        // 流体云按钮也失联）。Android 主线程 Handler 仍会跑：每秒调一次 mediaTick()，
+        // 让「曲目结束 → 下一首」继续工作。
+        backgroundTickRunnable = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    mediaTick();
+                } catch (Throwable ignored) {
+                }
+                backgroundTicker.postDelayed(this, 1000L);
+            }
+        };
+        backgroundTicker.postDelayed(backgroundTickRunnable, 1000L);
         // 流体云 / 实时活动：与媒体卡同一份状态，只做附加显示。
         FullModeLiveUpdate.attach(this);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -225,6 +247,10 @@ public class RhineMediaService extends Service {
     public void onDestroy() {
         // 服务结束：撤下云朵卡片并释放 ticker，避免留下一条无人更新的常驻通知。
         FullModeLiveUpdate.release();
+        if (backgroundTickRunnable != null) {
+            backgroundTicker.removeCallbacks(backgroundTickRunnable);
+            backgroundTickRunnable = null;
+        }
         if (noisyReceiver != null) {
             unregisterReceiver(noisyReceiver);
             noisyReceiver = null;

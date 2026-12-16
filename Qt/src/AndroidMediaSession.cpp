@@ -70,23 +70,21 @@ void AndroidMediaSession::stop() {
 }
 
 /** Java → C++：系统媒体控件的动作。回调发生在 Android 主线程（= Qt 主线程），
- *  仍用 QueuedConnection 推迟到 Qt 事件循环，避免在 JNI 栈上直接改界面状态。 */
+ *  后台 Qt 事件循环不派发，这里直接调用 sink（见函数内注释）。 */
 extern "C" JNIEXPORT void JNICALL Java_rhine_music_database_RhineMediaService_mediaAction(JNIEnv *env, jclass,
                                                                                           jstring action) {
     Q_UNUSED(env)
     const QString name = QJniObject(action).toString();
     // 后台排障锚点：确认控件动作是否到达 JNI 层（后续任何一环断了都能在日志里看到分界）。
     qWarning().noquote() << "media action via jni:" << name;
-    QMetaObject::invokeMethod(
-        QCoreApplication::instance(),
-        [name] {
-            if (auto sink = commandSink()) {
-                sink(name);
-            } else {
-                qWarning("media action dropped: command sink not registered");
-            }
-        },
-        Qt::QueuedConnection);
+    // [bg] 直接调用，不再 QueuedConnection：Android 的 MediaSession 回调就在主线程
+    // （= Qt 主线程）上跑，不存在跨线程问题；而退后台/熄屏后 Qt 的队列与定时器
+    // 不再被派发（实测 RHINE-POLL 停摆，按钮与自动切歌同时失联），排队就永远执行不到。
+    if (auto sink = commandSink()) {
+        sink(name);
+    } else {
+        qWarning("media action dropped: command sink not registered");
+    }
 }
 #else
 // 非 Android 构建不会链接本文件；这里给空实现以便头文件在共享代码里无顾虑地引用。
