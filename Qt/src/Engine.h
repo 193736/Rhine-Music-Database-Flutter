@@ -39,9 +39,7 @@ class Engine : public QObject {
     // Java 侧 RhineMediaService 的 Handler 每秒调一次 mediaTick() → backgroundPoll()，
     // 把「曲目结束 → 下一首」从 Qt 事件循环里解耦出来。
     static Engine *instance;
-    void backgroundPoll() {
-        pollMedia();
-    }
+    void backgroundPoll();
     enum class SceneLayer { Live, Frozen, Hidden };
     Engine(QString root, bool offline = false, QObject *parent = nullptr,
            PlaybackConnection *connection = nullptr, RenderCacheStorage *renderCache = nullptr);

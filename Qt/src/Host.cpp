@@ -725,8 +725,16 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     }
     if (!offline && !remote) {
         platformMediaCommands([this](QString action) {
+#ifdef Q_OS_ANDROID
+            // [bg] Android 的 MediaSession 回调从 JNI 直接进来（Android 主线程）。
+            // 之前这里再 QMetaObject::invokeMethod(..., Qt::QueuedConnection) 排回 Qt 事件
+            // 循环：锁屏/退后台后那段循环不再被派发，动作就永远抽不出来（点开 App 才执行）。
+            // emit 本身会按 Qt 的线程规则投递，这里不再多包一层排队。
+            emit mediaAction(action);
+#else
             QMetaObject::invokeMethod(
                 this, [this, action] { emit mediaAction(action); }, Qt::QueuedConnection);
+#endif
         });
     }
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,

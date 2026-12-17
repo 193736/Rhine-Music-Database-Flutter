@@ -17,6 +17,7 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.os.Looper;
 
 import rhine.music.database.live.FullModeLiveUpdate;
@@ -58,6 +59,7 @@ public class RhineMediaService extends Service {
     private static AudioManager audioManager;
     private static AudioFocusRequest focusRequest;
     private static BroadcastReceiver noisyReceiver;
+    private static PowerManager.WakeLock wakeLock;
     private static boolean playing;
     private static String title = "";
     private static String artist = "";
@@ -101,6 +103,9 @@ public class RhineMediaService extends Service {
         }
         if (playing) {
             acquireFocus();
+            acquireWakeLock();
+        } else {
+            releaseWakeLock();
         }
         RhineMediaService service = instance;
         if (service != null) {
@@ -128,6 +133,7 @@ public class RhineMediaService extends Service {
         playing = false;
         positionMs = 0;
         releaseFocus();
+        releaseWakeLock();
         RhineMediaService service = instance;
         if (service != null) {
             service.publish();
@@ -256,6 +262,7 @@ public class RhineMediaService extends Service {
             noisyReceiver = null;
         }
         releaseFocus();
+        releaseWakeLock();
         if (session != null) {
             session.release();
             session = null;
@@ -267,6 +274,38 @@ public class RhineMediaService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    /** [bg] 熄屏后保住 CPU：播放中持 PARTIAL_WAKE_LOCK（清单已有 WAKE_LOCK 权限）。 */
+    private static void acquireWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                return;
+            }
+            RhineMediaService service = instance;
+            if (service == null) {
+                return;
+            }
+            PowerManager pm = (PowerManager) service.getSystemService(Context.POWER_SERVICE);
+            if (pm == null) {
+                return;
+            }
+            if (wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rhine:playback");
+                wakeLock.setReferenceCounted(false);
+            }
+            wakeLock.acquire();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 播放时申请独占焦点；被其它应用抢占时暂停，与系统播放器的行为一致。 */

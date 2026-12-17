@@ -88,6 +88,16 @@ bool runNativeMusicChecks(const QString &root);
 
 Engine *Engine::instance = nullptr;
 
+void Engine::backgroundPoll() {
+    pollMedia();
+    // [bg] 退后台后，曲目结束 → next() → prepare() → MusicApi::call 的回复是跨线程
+    // 投递到 Qt 事件队列的（还有 QTimer / 排队信号）；只调 pollMedia 只能看到 ended，
+    // 异步回复没人取就永远真正切不了歌。Java Handler 每秒进到这里时，主动把
+    // 已就绪的事件跑一轮，把整条异步链推完。
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 60);
+    pollMedia();
+}
+
 #ifdef Q_OS_ANDROID
 #include <jni.h>
 // [bg] Java 侧 RhineMediaService 的 Handler 每秒调一次：退后台后 Qt 自己的定时器不派发，

@@ -34,6 +34,13 @@ class MainActivity : QtActivityBase() {
         // A previous embedded run could have exported this process-wide flag.
         // FullMode must take the normal Qt application path.
         clearEmbeddedFlag()
+        // [bg] 不要因为 Activity onStop/锁屏就停掉 Qt 事件循环：退后台后媒体键的
+        // 排队信号、异步取址回复和 QTimer 都还要靠它继续跑。显式写 0（Qt 在进程启动
+        // 时读这个环境变量；不写虽然多数版本默认也是 0，但别把行为押在默认值上）。
+        try {
+            android.system.Os.setenv("QT_BLOCK_EVENT_LOOPS_WHEN_SUSPENDED", "0", false)
+        } catch (_: Throwable) {
+        }
         ModeLaunchSession.attach(this, RhineMode.FULL)
         super.onCreate(savedInstanceState)
         RhineWindowBridge.configureWindow(this)
