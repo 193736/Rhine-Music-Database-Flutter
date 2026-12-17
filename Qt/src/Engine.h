@@ -83,7 +83,7 @@ class Engine : public QObject {
     bool hudDirtyFull() const {
         return m_hudDirtyFull;
     }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     /// 分层（见 render/HudLayers.h）：为真时 Hud 用「静态纹理 + 动态纹理」两张节点合成，
     /// 静态层只在它自己的命令段变化时重画。为假表示退回单层（启动动画 / 全屏播放页 /
     /// 竖屏紧凑页 / 前缀不自成作用域 / RHINE_HUD_LAYERED=0）。
@@ -571,7 +571,7 @@ class Engine : public QObject {
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。
     QRectF m_hudDirtyStage;
     bool m_hudDirtyFull = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     /// 分层：静态前缀的命令流与它自己的脏区（语义同上，独立维护）。
     QJsonArray m_hudStaticCommands;
     QJsonArray m_hudDynamicCommands;

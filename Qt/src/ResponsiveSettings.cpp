@@ -408,6 +408,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     offset = std::clamp(offset, 0., m_settingsMaximum);
     page.model.scroll = offset;
 
+    m_compactStaticEnd = int(c.commands.size());
     c.beginContent(contentTop);
     if (page.showCategories) {
         categoryIndex(c, page.categories, contentTop + indexInset - offset, categoryHeight,

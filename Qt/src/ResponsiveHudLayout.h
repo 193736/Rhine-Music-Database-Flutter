@@ -101,6 +101,11 @@ class ResponsiveHudLayout {
     void prepare(const QString &scope, bool home, bool appleGlass = false, double nativeBottomBarInset = 0.);
     void arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source, const QString &scope,
                  Glyphs &glyphs, QVector<HudGlassSurface> *glassSurfaces = nullptr);
+    /// 竖屏 compact 分层：arrange() 把命令流拆成「静态前缀（顶栏/遮罩）| 动态条带（列表…）」
+    /// 后，静态前缀的长度；0 = 本帧不分层（例如 viewer 全屏页）。
+    int compactStaticCommandCount() const {
+        return m_compactStaticCommandCount;
+    }
     QJsonObject state(QJsonObject source) const;
     bool scroll(double distance, const QString &discoverRail = {});
     bool stopFlick();
@@ -136,6 +141,10 @@ class ResponsiveHudLayout {
     double settingsContentTop() const;
     double m_settingsTouchSize = 44.;
     bool m_compact = false;
+    // 竖屏分层（Android）：静态前缀结束的绝对下标（arrange 里在 c.beginContent 之前记下）
+    // 与拆分后给 NativeHud::staticCommandCount() 的长度。
+    int m_compactStaticEnd = -1;
+    int m_compactStaticCommandCount = 0;
     bool m_appleGlass = false;
     bool m_queueModesExpanded = false;
     bool m_savedOverview = true;

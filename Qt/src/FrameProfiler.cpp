@@ -15,7 +15,7 @@
 #ifdef Q_OS_DARWIN
 #include "render/MetalRenderDiagnostics.h"
 #endif
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 #include "render/HudPaintStats.h"
 #endif
 #include <QCoreApplication>
@@ -385,7 +385,7 @@ void FrameProfiler::collectStep() {
         stream << ',' << layer.totalMs << ',' << layer.beginMs << ',' << layer.syncMs << ',' << layer.recordMs
                << ',' << layer.submitMs;
     }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     const auto &hudPaint = RhineRender::hudPaintStats();
     stream << ',' << hudPaint.paints.load(std::memory_order_relaxed) << ','
            << hudPaint.dirtyPixels.load(std::memory_order_relaxed) << ','
@@ -603,7 +603,7 @@ void FrameProfiler::sample() {
     m_metrics.insert("latestSubmitCpuMs", submitNs.load(std::memory_order_relaxed) / 1000000.);
     // HUD 局部重绘账本：本窗口内实际重画了多少像素。`hudDirtyPercent` 接近 100
     // 就说明命令流整屏都在变（局部重绘无效），远小于 100 才是这条优化在起作用。
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     {
         auto &hud = RhineRender::hudPaintStats();
         const quint64 hudPaints = hud.paints.exchange(0, std::memory_order_relaxed);

@@ -946,7 +946,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     commands = {};
     hits = {};
     m_archiveMarqueeActive = m_playerAlbumMarqueeActive = false;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     m_staticCommands = 0;
 #endif
     playerBounds.reset();
@@ -1048,7 +1048,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         archiveChrome(-72, -62, [&] { brand(); });
         archiveChrome(62, -64, [&] { navigation(width); });
         archiveChrome(0, 62, [&] { footer(width); });
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
         // 分层切分点：以上的遮罩 / 品牌 / 导航 / footer 只在换页、换主题、改名时变，
         // 之后的详情 / 列表 / 浮层 / 播放条每帧都在动（见 render/HudLayers.h）。
         // 切在 footer 之后而不是 archiveMask 之后，是因为 brand/navigation/footer 也
@@ -1370,6 +1370,11 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["pluginInstallLines"] = QJsonArray::fromStringList(pluginInstallLines());
     }
     m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
+#ifdef Q_OS_ANDROID
+    // [hud-layers] 竖屏 compact 的静态前缀长度（arrange 拆分后的静态段命令数）：
+    // 顶栏 / 遮罩 / 工具条进静态层，滚动列表留在动态层。
+    m_staticCommands = m_responsive.compactStaticCommandCount();
+#endif
     if (const auto scroll = m_responsive.settingsScroll()) {
         settingsScroll = *scroll;
     }

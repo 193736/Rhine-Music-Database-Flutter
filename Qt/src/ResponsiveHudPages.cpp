@@ -230,6 +230,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const double offsetRows = m_archiveOffset / ArchiveRowHeight;
     const int slot = rows.isEmpty() ? -1 : std::clamp(int(std::lround(offsetRows)), 0, int(rows.size()) - 1);
     const double slotY = listTop + ArchiveRowHeight;
+    m_compactStaticEnd = int(c.commands.size());
     c.beginContent(listTop);
     if (!rows.isEmpty()) {
         auto highlight = c.amber;

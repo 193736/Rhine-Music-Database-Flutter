@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "render/HudLayers.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include <algorithm>
@@ -69,6 +70,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     if (!m_compact) {
         return;
     }
+    m_compactStaticEnd = -1;
+    m_compactStaticCommandCount = 0;
     const auto modal = source["modal"].toString();
     if (modal != "discover") {
         m_discoverSwipeZones = {};
@@ -317,6 +320,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                   : songPage   ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
                                   : lyric      ? lyricsTop
                                                : 158;
+        m_compactStaticEnd = int(c.commands.size());
         c.beginContent(contentTop);
         if (queuePage) {
             end = queue(c, newScope, source);
@@ -395,6 +399,50 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
     c.finish();
     m_fields = c.fields;
+#ifdef Q_OS_ANDROID
+    // [hud-layers] 竖屏 compact 的分层切分点：ResponsiveHudCanvas 的整条流被 ctor 的
+    // save+scale 和 finish 的 restore 包住，直接切任一下标都会让前缀深度不为 0
+    // （hudPrefixIsSelfContained 判不能分层）。这里把 beginContent 之前记下的 header
+    // 段（顶栏 / 遮罩 / 工具条）复制成自带 save+scale…restore 的静态段，余下
+    // （列表主体 + 播放条 + 浮层）同样自带外壳当动态段；两段各自平衡，source-over
+    // 合成顺序与原来的单流完全一致。
+    {
+        const int split = m_compactStaticEnd;
+        if (split > 2 && split < c.commands.size() - 1) {
+            QJsonArray stat;
+            stat.append(c.commands.at(0));
+            stat.append(c.commands.at(1));
+            for (int i = 2; i < split; ++i) {
+                stat.append(c.commands.at(i));
+            }
+            stat.append(QJsonArray{"restore"});
+            if (!RhineRender::hudPrefixIsSelfContained(stat, stat.size())) {
+                // 这一页的 header 作用域不干净（例如留下了未配对的 alpha/裁剪），
+                // 不强行分层，交给单层脏区兜底。
+                m_compactStaticCommandCount = 0;
+            } else {
+            QJsonArray dyn;
+            dyn.append(c.commands.at(0));
+            dyn.append(c.commands.at(1));
+            for (int i = split; i < c.commands.size() - 1; ++i) {
+                dyn.append(c.commands.at(i));
+            }
+            dyn.append(QJsonArray{"restore"});
+            QJsonArray combined;
+            for (const auto &v : stat) {
+                combined.append(v);
+            }
+            for (const auto &v : dyn) {
+                combined.append(v);
+            }
+            c.commands = combined;
+            m_compactStaticCommandCount = int(stat.size());
+            }
+        } else {
+            m_compactStaticCommandCount = 0;
+        }
+    }
+#endif
     commands = c.commands;
     hits = c.hits;
     if (glassSurfaces) {

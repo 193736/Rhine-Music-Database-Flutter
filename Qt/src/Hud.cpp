@@ -6,7 +6,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QQuickWindow>
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 #include "render/HudPaintStats.h"
 #include "render/HudUploadTexture.h"
 #include <QSGSimpleTextureNode>
@@ -28,7 +28,7 @@ void Hud::setEngine(Engine *engine) {
     if (engine) {
         connect(engine, &Engine::hudUpdated, this, [this] { scheduleUpdate(); });
     }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     m_dynamicDirty = m_staticDirty = true;
     m_fullRepaint = m_staticFullRepaint = true;
 #endif
@@ -44,7 +44,7 @@ void Hud::requestWindowFrame() {
         w->update();
     }
 }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 namespace {
 bool hudPartialUpdatesEnabled() {
     static const bool enabled = qEnvironmentVariable("RHINE_HUD_DIRTY_RECT") != QLatin1String("0");
@@ -82,7 +82,7 @@ HudItemRegion hudItemRegion(QRectF stage, double scale, double itemWidth, double
 #endif
 
 void Hud::scheduleUpdate() {
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     if (hudPartialUpdatesEnabled() && m_engine && width() > 0 && height() > 0) {
         const double scale = height() / 1080;
         const bool layered = m_engine->hudLayered();
@@ -220,10 +220,10 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #endif
 }
 
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 /** 独立保存静态与动态 HUD 像素，重画并上传发生变化的区域。 */
 QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData) {
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     // Diagnostic A/B keeps input and HUD command generation active while removing rasterization and upload.
     static const bool skipPaint = qEnvironmentVariableIntValue("RHINE_HUD_SKIP_PAINT") == 1;
     if (skipPaint) {
@@ -253,7 +253,17 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     // 遇到整块重画（换页 / 启动动画）时这也是唯一能直接砍像素数的旋钮。
     static const double texScale = [] {
         const int percent = qEnvironmentVariableIntValue("RHINE_HUD_TEXTURE_SCALE");
-        return percent >= 50 && percent <= 100 ? percent / 100.0 : 1.0;
+        if (percent >= 50 && percent <= 100) {
+            return percent / 100.0;
+        }
+#ifdef Q_OS_ANDROID
+        // Android 驻派（Qt FullMode）默认 80% 纹理分辨率：2.36 DPR 下整窗约 2880×1800，
+        // 光上传就是 20 MB。texScale<1.0 时 configure() 会自动切到线性过滤。
+        // RHINE_HUD_TEXTURE_SCALE=100 可回到原生分辨率。
+        return 0.80;
+#else
+        return 1.0;
+#endif
     }();
     const double dpr = window()->effectiveDevicePixelRatio();
     const QSize pixels(qMax(1, qRound(logical.width() * dpr * texScale)),
