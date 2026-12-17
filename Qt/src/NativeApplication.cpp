@@ -422,6 +422,19 @@ void NativeApplication::mediaAction(QString action) {
         music.player.setPaused(action == "pause");
     } else if (action == "next" || action == "prev") {
         music.player.next(action == "next" ? 1 : -1);
+    } else if (action.startsWith(QStringLiteral("rhine.media.SEEK:"))) {
+        // 系统媒体控件（流体云/锁屏/通知栏）拖动进度条：MediaSession.onSeekTo(ms)
+        // 经 JNI 传来的动作串带的是毫秒。之前这里落到 else 变成
+        // hud.action("player:rhine.media.SEEK:<ms>") —— playerAction 不认识这个名字，
+        // 等于根本没执行 seek；PlaybackState 仍报旧位置，滑块就弹回去了。
+        const QString seekPrefix = QStringLiteral("rhine.media.SEEK:");
+        bool parsed = false;
+        const qint64 targetMs = action.mid(seekPrefix.size()).toLongLong(&parsed);
+        const double duration = music.player.state["duration"].toDouble();
+        if (parsed && duration > 0.0) {
+            // MusicPlayer::seek 的参数是 0..1 的比例，不是毫秒。
+            music.player.seek(std::clamp(double(targetMs) / duration, 0.0, 1.0));
+        }
     } else {
         hud.action("player:" + action);
     }
