@@ -80,6 +80,13 @@
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="RhineMusicDatabase" />
+            <!-- [bg] Qt 6.7+ 默认在 onStop/锁屏时停掉 Qt 事件循环：QtLoader 会把
+                 QT_BLOCK_EVENT_LOOPS_WHEN_SUSPENDED 设成 1（除非本 Activity 声明了
+                 background_running=true）。声明后 QtLoader 才设 0 —— 退后台时排队信号、
+                 QTimer 和异步取址回复继续跑，媒体键与播完自动下一首才不会被挂起。 -->
+            <meta-data
+                android:name="android.app.background_running"
+                android:value="true" />
         </activity>
         <activity
             android:name=".lite.MainActivity"
