@@ -84,6 +84,18 @@ class ResponsiveHudLayout {
     };
     void setSettings(SettingsPage page) {
         m_settings = std::move(page);
+        ++m_settingsGeneration;
+        m_settingsLayout.valid = false;
+    }
+    /// resize() 在几何变化时会丢弃缓存页；NativeHud 的缓存命中检查要确认页面还在。
+    bool hasSettings() const {
+        return m_settings.has_value();
+    }
+    /// [perf] 滚动帧只同步偏移：不重建模型、不重新换行（布局缓存命中时每帧 O(1)）。
+    void setSettingsScroll(double scroll) {
+        if (m_settings) {
+            m_settings->model.scroll = scroll;
+        }
     }
     QRectF settingsViewport() const;
     std::optional<double> settingsScroll() const {
@@ -222,6 +234,30 @@ class ResponsiveHudLayout {
     std::optional<DiscoverMusicCard::Model> m_discover;
     std::optional<SettingsPage> m_settings;
     double m_settingsMaximum = 0.;
+    // [perf] 竖屏设置页的布局缓存：行高 / 换行只依赖模型与视口，与滚动偏移无关。
+    // 滚动帧只把 offset 加到缓存的 y 上；模型重建（setSettings）或几何、字号变化才重算。
+    struct SettingsSectionLayout {
+        const SettingsCard::SectionModel *section = nullptr;
+        double top = 0;
+        double rowsTop = 0;
+        QVector<QRectF> customBounds;
+        QVector<double> heights;
+    };
+    struct SettingsLayoutCache {
+        bool valid = false;
+        quint64 generation = 0;
+        double unit = 0.;
+        double height = 0.;
+        double touchSize = 0.;
+        double contentTop = 0.;
+        double viewportHeight = 0.;
+        double indexInset = 0.;
+        double indexHeight = 0.;
+        double end = 0.;
+        QVector<SettingsSectionLayout> sections;
+    };
+    SettingsLayoutCache m_settingsLayout;
+    quint64 m_settingsGeneration = 0;
     QVector<ResponsiveHudContent::Item> m_auxiliary;
     struct SongLayout {
         double panelTop = 260;

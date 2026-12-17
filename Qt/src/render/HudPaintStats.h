@@ -17,6 +17,11 @@ struct HudPaintStats {
     /// 滑列表时这个比例应该很高（静态画面一条都没动）；接近 0 说明脏区几乎盖满全屏。
     std::atomic<quint64> cullConsidered{0};
     std::atomic<quint64> cullSkipped{0};
+    /// Android HUD 分层账本：静态层 / 动态层各自重画的像素（证明分层真的生效）。
+    std::atomic<quint64> staticPaints{0};
+    std::atomic<quint64> staticDirtyPixels{0};
+    std::atomic<quint64> dynamicPaints{0};
+    std::atomic<quint64> dynamicDirtyPixels{0};
 };
 
 inline HudPaintStats &hudPaintStats() {

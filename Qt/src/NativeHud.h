@@ -673,6 +673,12 @@ class NativeHud : public QObject {
     QString m_settingsTarget;
     QString m_settingsTargetRenderer;
     QString m_settingsTargetAction;
+    // [perf] 竖屏设置页模型缓存：compactSettingsCacheKey() 不变时 prepareCompactSettings
+    // 不再重建模型，滑动帧只同步 settingsScroll（布局缓存见 ResponsiveHudLayout::settings）。
+    QString m_compactSettingsCacheKey;
+    bool m_compactSettingsCacheValid = false;
+    quint64 m_settingsRevision = 0;
+    QString compactSettingsCacheKey() const;
     std::optional<HudScroll::Flick> m_settingsFlick;
     void paintSettingsCustomSection(const QString &renderer, const QRectF &body, double scroll);
     SettingsSchema::SettingsContext settingsContext() const;

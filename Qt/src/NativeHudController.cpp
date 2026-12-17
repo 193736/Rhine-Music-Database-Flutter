@@ -52,6 +52,11 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         m_lyricsWidth = 0;
         m_host->invalidate();
     });
+    // [perf] 设置页模型缓存失效：偏好值 / 插件目录变化后，下一次绘制才重新读 schema。
+    connect(host, &Host::preferenceChanged, this, [this](const QString &, const QString &) {
+        ++m_settingsRevision;
+    });
+    connect(host, &Host::pluginsReloaded, this, [this] { ++m_settingsRevision; });
     m_sleepTimer.setCallbacks(
         [this] { m_music->player.setPaused(true); },
         [this](bool enabled) { m_music->player.setPauseAfterCurrentTrack(enabled); });

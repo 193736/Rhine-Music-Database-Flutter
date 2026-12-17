@@ -21,13 +21,6 @@ constexpr double PluginCardHeight = 66.;
 
 using SettingKind = SettingsSchema::SettingKind;
 
-struct SettingsSectionLayout {
-    const SettingsCard::SectionModel *section;
-    double top;
-    double rowsTop;
-    QVector<QRectF> customBounds;
-    QVector<double> heights;
-};
 
 bool isChoice(SettingKind kind) {
     return kind == SettingKind::Choice || kind == SettingKind::Switch;
@@ -334,77 +327,102 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
     const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
-    QVector<SettingsSectionLayout> sections;
-    double end = contentTop;
+    // [perf] 行高 / 换行只依赖模型与几何，与滚动偏移无关：缓存命中时滚动帧不再逐行
+    // 用 glyph wrap 重算（这是设置页滑动时最大的一笔 CPU），只把 offset 加上去。
+    auto &cache = m_settingsLayout;
+    const bool layoutHit = cache.valid && cache.generation == m_settingsGeneration &&
+                           cache.unit == m_unit && cache.height == m_height &&
+                           cache.touchSize == touchSize && cache.contentTop == contentTop &&
+                           cache.viewportHeight == viewportHeight && cache.indexHeight == indexHeight;
     double offset = page.model.scroll;
-    if (page.showCategories) {
-        end += indexInset + indexHeight;
-    } else if (page.searching) {
-        end += resultHeight * page.matches.size();
-    } else {
-        for (const auto &section : page.model.sections) {
-            SettingsSectionLayout layout{&section, end, end + SectionHeaderHeight, {}, {}};
-            end += SectionHeaderHeight;
-            const auto &renderer = section.meta->customRenderer;
-            if (!renderer.isEmpty() && renderer == page.targetRenderer) {
-                offset = layout.top - contentTop;
-            }
-            bool needsSecondCard = false;
-            for (const auto &item : page.custom.value(renderer)) {
-                QRectF bounds;
-                if (item.card && !item.card->fullWidth) {
-                    const double height = std::max(SourceCardHeight, touchSize);
-                    if (needsSecondCard) {
-                        bounds = {Right - SourceCardWidth, end - height - SourceCardGap, SourceCardWidth, height};
+    if (!layoutHit) {
+        QVector<SettingsSectionLayout> sections;
+        double end = contentTop;
+        if (page.showCategories) {
+            end += indexInset + indexHeight;
+        } else if (page.searching) {
+            end += resultHeight * page.matches.size();
+        } else {
+            for (const auto &section : page.model.sections) {
+                SettingsSectionLayout layout{&section, end, end + SectionHeaderHeight, {}, {}};
+                end += SectionHeaderHeight;
+                const auto &renderer = section.meta->customRenderer;
+                if (!renderer.isEmpty() && renderer == page.targetRenderer) {
+                    offset = layout.top - contentTop;
+                }
+                bool needsSecondCard = false;
+                for (const auto &item : page.custom.value(renderer)) {
+                    QRectF bounds;
+                    if (item.card && !item.card->fullWidth) {
+                        const double height = std::max(SourceCardHeight, touchSize);
+                        if (needsSecondCard) {
+                            bounds = {Right - SourceCardWidth, end - height - SourceCardGap, SourceCardWidth, height};
+                        } else {
+                            bounds = {Left, end, SourceCardWidth, height};
+                            end += height + SourceCardGap;
+                        }
+                        needsSecondCard = !needsSecondCard;
                     } else {
-                        bounds = {Left, end, SourceCardWidth, height};
-                        end += height + SourceCardGap;
+                        double height = touchSize;
+                        if (item.card) {
+                            height = std::max(PluginCardHeight, touchSize);
+                        } else if (item.action.isEmpty()) {
+                            height = c.wrap(item.title, Width - 20., 12.).size() * NotePitch + 12.;
+                        }
+                        bounds = {Left, end, Width, height};
+                        end += height + (item.card ? SourceCardGap : 0.);
+                        needsSecondCard = false;
                     }
-                    needsSecondCard = !needsSecondCard;
-                } else {
-                    double height = touchSize;
-                    if (item.card) {
-                        height = std::max(PluginCardHeight, touchSize);
-                    } else if (item.action.isEmpty()) {
-                        height = c.wrap(item.title, Width - 20., 12.).size() * NotePitch + 12.;
+                    if (!page.targetAction.isEmpty() && renderer == page.targetRenderer &&
+                        item.action == page.targetAction) {
+                        offset = bounds.top() - contentTop;
                     }
-                    bounds = {Left, end, Width, height};
-                    end += height + (item.card ? SourceCardGap : 0.);
-                    needsSecondCard = false;
+                    layout.customBounds.append(bounds);
                 }
-                if (!page.targetAction.isEmpty() && renderer == page.targetRenderer &&
-                    item.action == page.targetAction) {
-                    offset = bounds.top() - contentTop;
+                layout.rowsTop = end;
+                for (const auto &row : section.rows) {
+                    const auto note = settingNote(*row.descriptor);
+                    const double noteHeight = note.isEmpty()
+                                                  ? 0.
+                                                  : c.wrap(note, Width - 12., 12.).size() * NotePitch + 3.;
+                    const double height = touchSize + noteHeight;
+                    const double expandedHeight = row.expanded ? row.choices.size() * touchSize : 0.;
+                    if (row.descriptor->id == page.target) {
+                        if (row.expanded) {
+                            // 展开时只移动必要的距离，长列表仍由同一个正文视口连续滚动。
+                            const double visibleHeight = std::min(height + expandedHeight, viewport.height());
+                            offset = std::clamp(offset, end + visibleHeight - viewport.bottom(), end - contentTop);
+                        } else {
+                            const bool firstItem = layout.heights.isEmpty() && layout.customBounds.isEmpty();
+                            const double targetTop = firstItem ? layout.top : end;
+                            offset = targetTop - contentTop;
+                        }
+                    }
+                    layout.heights.append(height);
+                    end += height + expandedHeight;
                 }
-                layout.customBounds.append(bounds);
+                end += 12.;
+                sections.append(std::move(layout));
             }
-            layout.rowsTop = end;
-            for (const auto &row : section.rows) {
-                const auto note = settingNote(*row.descriptor);
-                const double noteHeight = note.isEmpty()
-                                              ? 0.
-                                              : c.wrap(note, Width - 12., 12.).size() * NotePitch + 3.;
-                const double height = touchSize + noteHeight;
-                const double expandedHeight = row.expanded ? row.choices.size() * touchSize : 0.;
-                if (row.descriptor->id == page.target) {
-                    if (row.expanded) {
-                        // 展开时只移动必要的距离，长列表仍由同一个正文视口连续滚动。
-                        const double visibleHeight = std::min(height + expandedHeight, viewport.height());
-                        offset = std::clamp(offset, end + visibleHeight - viewport.bottom(), end - contentTop);
-                    } else {
-                        const bool firstItem = layout.heights.isEmpty() && layout.customBounds.isEmpty();
-                        const double targetTop = firstItem ? layout.top : end;
-                        offset = targetTop - contentTop;
-                    }
-                }
-                layout.heights.append(height);
-                end += height + expandedHeight;
-            }
-            end += 12.;
-            sections.append(std::move(layout));
         }
+        cache.sections = std::move(sections);
+        cache.end = end;
+        cache.generation = m_settingsGeneration;
+        cache.unit = m_unit;
+        cache.height = m_height;
+        cache.touchSize = touchSize;
+        cache.contentTop = contentTop;
+        cache.viewportHeight = viewportHeight;
+        cache.indexInset = indexInset;
+        cache.indexHeight = indexHeight;
+        cache.valid = true;
+        // 目标项定位只在重建那一帧消费一次；缓存命中时不再重复偏移。
+        page.target.clear();
+        page.targetRenderer.clear();
+        page.targetAction.clear();
     }
-    m_settingsMaximum = std::max(0., end - viewport.bottom());
+    const auto &sections = cache.sections;
+    m_settingsMaximum = std::max(0., cache.end - viewport.bottom());
     offset = std::clamp(offset, 0., m_settingsMaximum);
     page.model.scroll = offset;
 

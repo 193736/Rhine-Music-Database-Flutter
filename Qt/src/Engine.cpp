@@ -2844,6 +2844,7 @@ void Engine::step(double time) {
     const auto layers = layeredEnabled
                             ? RhineRender::hudSplitLayers(commands, app->hud.staticCommandCount())
                             : RhineRender::HudLayerSplit();
+    const bool wasHudLayered = m_hudLayered;
     if (layers.layered) {
         const auto staticDirty =
             RhineRender::hudDirtyRect(m_hudStaticCommands, layers.staticCommands, stageSize);
@@ -2892,6 +2893,11 @@ void Engine::step(double time) {
             m_hudDynamicChanged = true;
             hudChanged = true;
         }
+    }
+    if (m_hudLayered != wasHudLayered) {
+        qInfo().noquote() << "[hud-layers]" << (m_hudLayered ? "on" : "off") << "staticCount"
+                          << app->hud.staticCommandCount() << "staticCmds" << m_hudStaticCommands.size()
+                          << "dynamicCmds" << m_hudDynamicCommands.size();
     }
 #else
     hudChanged = commands != m_commands;

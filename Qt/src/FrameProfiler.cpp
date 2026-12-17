@@ -615,6 +615,18 @@ void FrameProfiler::sample() {
         m_metrics.insert("hudDirtyPercent", hudCanvas > 0 ? 100. * double(hudDirty) / double(hudCanvas) : 0.);
         // 相交预筛命中率：滑列表时静态画面一条都没动，这个数应该很高。
         m_metrics.insert("hudCullPercent", cullSeen > 0 ? 100. * double(cullSkip) / double(cullSeen) : 0.);
+        // [hud-layers] 静态层 / 动态层各自的重绘量：静态层应当几乎为 0，动态层只剩滚动条带。
+        const quint64 hudStaticDirty = hud.staticDirtyPixels.exchange(0, std::memory_order_relaxed);
+        const quint64 hudDynamicDirty = hud.dynamicDirtyPixels.exchange(0, std::memory_order_relaxed);
+        m_metrics.insert("hudStaticPaints", qulonglong(hud.staticPaints.exchange(0, std::memory_order_relaxed)));
+        m_metrics.insert("hudDynamicPaints", qulonglong(hud.dynamicPaints.exchange(0, std::memory_order_relaxed)));
+        m_metrics.insert("hudStaticDirtyPercent",
+                         hudCanvas > 0 ? 100. * double(hudStaticDirty) / double(hudCanvas) : 0.);
+        m_metrics.insert("hudDynamicDirtyPercent",
+                         hudCanvas > 0 ? 100. * double(hudDynamicDirty) / double(hudCanvas) : 0.);
+        m_metrics.insert("hudLayered", m_engine->hudLayered());
+        m_metrics.insert("hudStaticCommands", int(m_engine->hudStaticCommands().size()));
+        m_metrics.insert("hudDynamicCommands", int(m_engine->hudDynamicCommands().size()));
     }
 #endif
     m_metrics.insert("gpuTimeMs", resources.value("gpuTimeMs"));
@@ -990,6 +1002,18 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                             .arg(gpuTiming.isEmpty() ? QStringLiteral("没有状态字段") : gpuTiming);
     }
     m_details += QStringLiteral("\n\nGPU 时间  %1").arg(gpuTimingText);
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
+    {
+        const QString layeredText =
+            m_metrics.value("hudLayered").toBool() ? QStringLiteral("开") : QStringLiteral("关");
+        m_details += QStringLiteral("\n\nHUD 重绘      窗内 %1 次 · 脏像素 %2% · 相交预筛 %3%")
+                         .arg(number("hudPaints", 0), number("hudDirtyPercent"), number("hudCullPercent"));
+        m_details += QStringLiteral("\n              分层 %1 · 静态脏 %2% / 动态脏 %3% · 命令 %4 + %5")
+                         .arg(layeredText, number("hudStaticDirtyPercent"), number("hudDynamicDirtyPercent"))
+                         .arg(m_metrics.value("hudStaticCommands").toInt())
+                         .arg(m_metrics.value("hudDynamicCommands").toInt());
+    }
+#endif
 #ifdef Q_OS_DARWIN
     const auto metal = m_metrics.value("metalDiagnostics").toMap();
     const auto describeMetal = [](const QVariantMap &samples) {

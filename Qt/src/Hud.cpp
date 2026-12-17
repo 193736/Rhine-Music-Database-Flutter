@@ -283,7 +283,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         return cover.intersected(QRect(QPoint(0, 0), pixels));
     };
     auto paintLayer = [&](QSGSimpleTextureNode *target, const QRect &region,
-                          const QJsonArray &commands) {
+                          const QJsonArray &commands, bool isStatic) {
         if (region.isEmpty()) {
             return;
         }
@@ -293,6 +293,16 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                                     std::memory_order_relaxed);
         stats.canvasPixels.fetch_add(quint64(pixels.width()) * quint64(pixels.height()),
                                      std::memory_order_relaxed);
+        // [hud-layers] 分层账本：静态层 / 动态层各自画了多少像素，诊断能直接看出分层是否生效。
+        if (isStatic) {
+            stats.staticPaints.fetch_add(1, std::memory_order_relaxed);
+            stats.staticDirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
+                                              std::memory_order_relaxed);
+        } else {
+            stats.dynamicPaints.fetch_add(1, std::memory_order_relaxed);
+            stats.dynamicDirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
+                                               std::memory_order_relaxed);
+        }
         auto texture = static_cast<RhineRender::HudUploadTexture *>(target->texture());
         texture->paintRegion(pixels, region, [&](QPainter &painter) {
             painter.scale(double(pixels.width()) / logical.width(),
@@ -352,8 +362,8 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             RhineRender::hotPathWindow().hudCommands.fetch_add(
                 quint64(m_engine->hudStaticCommands().size() +
                         m_engine->hudDynamicCommands().size()));
-            paintLayer(background, staticRegion, m_engine->hudStaticCommands());
-            paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands());
+            paintLayer(background, staticRegion, m_engine->hudStaticCommands(), true);
+            paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands(), false);
         }
         configure(background);
         configure(foreground);
@@ -393,6 +403,10 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                                     std::memory_order_relaxed);
         stats.canvasPixels.fetch_add(quint64(pixels.width()) * quint64(pixels.height()),
                                      std::memory_order_relaxed);
+        // 单层路径整块都是动态层：把账记到动态侧，分层账本的空白才不会误导。
+        stats.dynamicPaints.fetch_add(1, std::memory_order_relaxed);
+        stats.dynamicDirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
+                                           std::memory_order_relaxed);
         texture->paintRegion(pixels, region, [&](QPainter &painter) {
             painter.scale(double(pixels.width()) / logical.width(),
                           double(pixels.height()) / logical.height());

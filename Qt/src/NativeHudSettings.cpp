@@ -701,7 +701,35 @@ void NativeHud::findSettingsMatches(const SettingsCard::Model &model, const QStr
     }
 }
 
+QString NativeHud::compactSettingsCacheKey() const {
+    // 影响竖屏设置页模型 / 文案的因素都是便宜字段：取值、开关、账号与插件目录。
+    // 昂贵的 SettingsSchema::read / displayTitle / choices / wrap 只在 key 变化时重跑。
+    QStringList parts;
+    parts << m_settingsCategory << m_settingsSearch << m_settingsFocus
+          << (m_settingsShowCategories ? QStringLiteral("1") : QStringLiteral("0")) << expandedPreference
+          << (dark ? QStringLiteral("1") : QStringLiteral("0")) << themeMode
+          << (reduced ? QStringLiteral("1") : QStringLiteral("0"))
+          << (startupAnimation ? QStringLiteral("1") : QStringLiteral("0"))
+          << (vsync ? QStringLiteral("1") : QStringLiteral("0"))
+          << QString::number(archiveMaskStrength) << cacheMessage
+          << QString::number(textScale(), 'f', 3) << QString::number(m_settingsStageWidth, 'f', 2)
+          << m_settingsTarget << m_settingsTargetRenderer << m_settingsTargetAction
+          << QString::number(m_settingsRevision) << m_music->player.quality
+          << (m_music->player.alternative ? QStringLiteral("1") : QStringLiteral("0"))
+          << (m_host->activates() ? QStringLiteral("1") : QStringLiteral("0"))
+          << m_music->provider << m_music->uid << availableProviderIds().join(QStringLiteral(","));
+    return parts.join(QChar(0x1f));
+}
+
 void NativeHud::prepareCompactSettings() {
+    // [perf] 滚动只有 settingsScroll 在变：模型 / 行高缓存命中时直接同步偏移就返回，
+    // 不再每帧 buildSettingsModel + 全量 wrap；内容或几何变了 key 才变。
+    const auto settingsKey = compactSettingsCacheKey();
+    if (m_compactSettingsCacheValid && settingsKey == m_compactSettingsCacheKey &&
+        m_responsive.hasSettings()) {
+        m_responsive.setSettingsScroll(settingsScroll);
+        return;
+    }
     ResponsiveHudLayout::SettingsPage page;
     const auto search = m_settingsSearch.simplified();
     page.searching = !search.isEmpty();
@@ -739,6 +767,8 @@ void NativeHud::prepareCompactSettings() {
         }
     }
     m_responsive.setSettings(std::move(page));
+    m_compactSettingsCacheKey = settingsKey;
+    m_compactSettingsCacheValid = true;
 }
 
 void NativeHud::desktopSettingsPanel(bool glass) {

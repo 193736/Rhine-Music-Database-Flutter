@@ -6,16 +6,28 @@
 #include <cmath>
 
 void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
+    const bool validSize = std::isfinite(stageWidth) && stageWidth > 0;
+    const bool next = validSize && stageWidth < 1080;
+    const double nextUnit = validSize ? stageWidth / 393. : m_unit;
+    const double nextTouch = next && std::isfinite(windowWidth) && windowWidth > 0
+                                 ? 44. * std::max(1., 393. / windowWidth)
+                                 : m_settingsTouchSize;
+    // [perf] 设置页模型/布局缓存跨帧保留：resize() 每帧都会被调用，这里只在几何真的
+    // 变了（宽度 / 触控行高 / 竖屏切换）时才丢掉缓存页。
+    const bool settingsGeometrySame = validSize && next == m_compact && nextUnit == m_unit &&
+                                      (!next || nextTouch == m_settingsTouchSize);
     m_fields = {};
     m_song.reset();
     m_collection.reset();
     m_discover.reset();
-    m_settings.reset();
     m_auxiliary.clear();
-    if (!std::isfinite(stageWidth) || stageWidth <= 0) {
+    if (!settingsGeometrySame) {
+        m_settings.reset();
+        m_settingsLayout.valid = false;
+    }
+    if (!validSize) {
         return;
     }
-    const bool next = stageWidth < 1080;
     if (next != m_compact) {
         stopFlick();
         m_scroll = 0;
@@ -26,11 +38,11 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
         m_discoverTabKey.clear();
     }
     m_compact = next;
-    m_unit = stageWidth / 393;
+    m_unit = nextUnit;
     m_height = 1080 / m_unit;
-    if (m_compact && std::isfinite(windowWidth) && windowWidth > 0) {
+    if (next && std::isfinite(windowWidth) && windowWidth > 0) {
         // 设置行按设计坐标排版，热区下限按窗口逻辑像素计算。
-        m_settingsTouchSize = 44. * std::max(1., 393. / windowWidth);
+        m_settingsTouchSize = nextTouch;
     }
 }
 /** 先复位页面滚动，再构建可见模型，避免新页按上一页的偏移取错窗口。 */
@@ -197,7 +209,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const bool terminalPage = modal == "discover" || modal == "search";
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
-    if (!home && !songPage && !lyric && !m_settings) {
+    const bool settingsPage = modal == "settings" && m_settings.has_value();
+    if (!home && !songPage && !lyric && !settingsPage) {
         if ((modal == "discover" || modal == "audio-cache") && !source["dark"].toBool()) {
             // 发现页浅色主题使用规范中的精确语义色，深色主题保留现有可读性配色。
             c.paper = {241. / 255., 240. / 255., 231. / 255., 1.};
@@ -274,7 +287,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                         : "SEARCH / 档案检索";
             c.terminalHeader(title, "02", identifier, scopedPlaylistSearch ? 56. : 20.);
         }
-    } else if (!home && !m_settings) {
+    } else if (!home && !settingsPage) {
         c.header(title, modal != "saved" || !m_savedOverview, m_collection.has_value(), !comments);
         if (comments) {
             c.text("COMMENT ARCHIVE / 评论档案", 20, 126, 8, 353, "regular", c.muted);
@@ -313,7 +326,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         end = archive(c, source);
         m_maximum = std::max(0., end - c.contentBottom);
         m_scroll = std::clamp(m_scroll, 0., m_maximum);
-    } else if (m_settings) {
+    } else if (settingsPage) {
         settings(c, source);
     } else {
         const double contentTop = terminalPage ? 130
