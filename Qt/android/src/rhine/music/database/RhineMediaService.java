@@ -60,6 +60,8 @@ public class RhineMediaService extends Service {
     private static AudioFocusRequest focusRequest;
     private static BroadcastReceiver noisyReceiver;
     private static PowerManager.WakeLock wakeLock;
+    /** 上次解码的封面文件时间戳：同路径但内容变了也能重新解码。 */
+    private static long coverStamp;
     private static boolean playing;
     private static String title = "";
     private static String artist = "";
@@ -90,9 +92,11 @@ public class RhineMediaService extends Service {
         title = mediaTitle == null ? "" : mediaTitle;
         artist = mediaArtist == null ? "" : mediaArtist;
         album = mediaAlbum == null ? "" : mediaAlbum;
-        // 只在路径变化时重新解码；文件由 C++ 侧保证先落盘，可能比元数据晚一拍（缺失则无封面）。
+        // 路径或文件时间戳变化时重新解码；文件由 C++ 侧保证先落盘，可能比元数据晚一拍（缺失则无封面）。
         String nextCover = mediaCoverPath == null ? "" : mediaCoverPath;
-        if (!nextCover.equals(coverPath)) {
+        long nextStamp = nextCover.isEmpty() ? 0L : new java.io.File(nextCover).lastModified();
+        if (!nextCover.equals(coverPath) || nextStamp != coverStamp) {
+            coverStamp = nextStamp;
             coverPath = nextCover;
             android.graphics.Bitmap decoded =
                     coverPath.isEmpty() ? null : android.graphics.BitmapFactory.decodeFile(coverPath);
@@ -347,17 +351,26 @@ public class RhineMediaService extends Service {
         if (session == null) {
             return;
         }
+        String displayTitle = title.isEmpty() ? "未在播放" : title;
         android.media.MediaMetadata.Builder metadata = new android.media.MediaMetadata.Builder()
-                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE,
-                        title.isEmpty() ? "未在播放" : title)
+                .putString(android.media.MediaMetadata.METADATA_KEY_TITLE, displayTitle)
                 .putString(android.media.MediaMetadata.METADATA_KEY_ARTIST, artist)
                 .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM, album)
+                .putString(android.media.MediaMetadata.METADATA_KEY_ALBUM_ARTIST, artist)
+                .putString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_TITLE, displayTitle)
+                .putString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, artist)
+                .putString(android.media.MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, album)
                 .putLong(android.media.MediaMetadata.METADATA_KEY_DURATION, durationMs);
         if (coverBitmap != null && !coverBitmap.isRecycled()) {
-            // MediaStyle 通知与锁屏的大图都从会话元数据里取，这里给位图即可。
+            // MediaStyle 通知、系统媒体卡与流体云都从会话元数据里取图；旧版只给 ALBUM_ART。
             metadata.putBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART, coverBitmap);
+            metadata.putBitmap(android.media.MediaMetadata.METADATA_KEY_ART, coverBitmap);
+            metadata.putBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON, coverBitmap);
         }
         session.setMetadata(metadata.build());
+        android.util.Log.i("RhineMedia", "publish title=" + displayTitle + " artist=" + artist
+                + " album=" + album + " cover=" + (coverBitmap != null && !coverBitmap.isRecycled())
+                + " path=" + coverPath);
 
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT

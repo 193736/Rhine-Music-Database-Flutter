@@ -2052,7 +2052,12 @@ void Host::refreshMediaCover() {
             if (!image || image->isNull()) {
                 return;
             }
-            const auto path = AppStorage::cacheDirectory() + "/media-cover.png";
+            // [fix] 以前所有歌的封面都写同一个 /media-cover.png：Java 侧只在路径字符串变化时
+            // 才重新 decode，切歌后新封面写进同名文件它也看不到（只有中间偶然观察到空路径
+            // 才会刷新）。路径带上封面 URL 的散列：换封面 = 换路径。
+            const auto path = AppStorage::cacheDirectory() +
+                              QStringLiteral("/media-cover-%1.png")
+                                  .arg(QString::number(qHash(coverUrl), 16));
             QSaveFile file(path);
             if (file.open(QIODevice::WriteOnly) && image->save(&file, "PNG") && file.commit()) {
                 mediaCoverPath = path;
