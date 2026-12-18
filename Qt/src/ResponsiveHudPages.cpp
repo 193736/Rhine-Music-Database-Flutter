@@ -634,6 +634,14 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             }
         };
         const bool commentsAvailable = s["commentsAvailable"].toBool();
+#if defined(Q_OS_ANDROID) || defined(RHINE_ANDROID_DIAG)
+        static const bool traceComments = qEnvironmentVariableIsSet("RHINE_PACE_DIAG");
+        static thread_local int lastAvailable = -1;
+        if (traceComments && lastAvailable != int(commentsAvailable)) {
+            lastAvailable = int(commentsAvailable);
+            qInfo("RMD_ROUTE commentsHitEnabled=%d", lastAvailable);
+        }
+#endif
         utility(0, "歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk);
         utility(1, "评论", "评论", "music:comments", commentsAvailable, utilityInk);
         QString modeTitle = "顺序";

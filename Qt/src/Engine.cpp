@@ -1243,7 +1243,22 @@ void Engine::action(QString value) {
         toggleFullscreen();
         return;
     }
+#ifdef RHINE_ANDROID_DIAG
+    const bool traceRoute = value == "discover" || value == "music:comments" || value == "settings";
+    if (traceRoute) {
+        qInfo("RMD_ROUTE dispatch=%s siren=%d local=%d commentsAvailable=%d",
+              qPrintable(value), int(app->music.isSiren()), int(app->music.isLocal()),
+              int(app->music.commentsAvailable()));
+    }
+#endif
     app->hud.action(value);
+#ifdef RHINE_ANDROID_DIAG
+    if (traceRoute) {
+        qInfo("RMD_ROUTE result=%s discoverOpen=%d commentsOpen=%d settingsOpen=%d",
+              qPrintable(value), int(app->hud.modal == "discover"), int(app->hud.commentsMode),
+              int(app->hud.modal == "settings"));
+    }
+#endif
     // 连续拖动只更新页面位置，不反复同步查询后台播放服务。
     const bool scrollGesture =
         value.startsWith("mobile:lyrics-") || value == "mobile:archive-begin" ||

@@ -1,5 +1,8 @@
 # 将应用的 QML 扫描限定在 Qt 源码目录，避免遍历部署包和 Node 依赖。 资源、平台依赖和打包钩子由根目录配置完成后再统一结束目标初始化。
 qt_add_executable(RhineMusicDatabase MANUAL_FINALIZATION ${RHINE_APP_SOURCES})
+if(ANDROID AND RHINE_ANDROID_DIAG)
+    target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_ANDROID_DIAG=1)
+endif()
 include("${CMAKE_SOURCE_DIR}/cmake/CrashDiagnostics.cmake")
 target_sources(RhineMusicDatabase PRIVATE src/Gamepad.cpp src/Gamepad.h)
 set_target_properties(RhineMusicDatabase PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

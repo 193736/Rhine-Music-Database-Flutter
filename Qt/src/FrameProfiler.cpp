@@ -502,7 +502,12 @@ bool FrameProfiler::windowShown() const {
 
 void FrameProfiler::updateSampling() {
     const bool shown = windowShown();
-    const bool enabled = (m_visible && shown) || m_recording || file.isOpen();
+#ifdef RHINE_ANDROID_DIAG
+    const bool monitor = shown;
+#else
+    const bool monitor = m_visible && shown;
+#endif
+    const bool enabled = monitor || m_recording || file.isOpen();
 #ifdef Q_OS_DARWIN
     RhineRender::setMetalDiagnosticsEnabled((m_visible && shown) || m_recording);
 #endif
@@ -527,7 +532,7 @@ void FrameProfiler::updateSampling() {
         m_stepTotalMs = m_stepMaxMs = 0;
     }
     // 纯命令行 CSV 沿用事件驱动写入，不额外唤醒窗口。
-    if ((m_visible && shown) || m_recording) {
+    if (monitor || m_recording) {
         m_sampleTimer.start();
     } else {
         m_sampleTimer.stop();
@@ -554,6 +559,12 @@ void FrameProfiler::sample() {
         }
         return gaps[qBound<qsizetype>(0, qsizetype(std::ceil(gaps.size() * fraction)) - 1, gaps.size() - 1)];
     };
+#ifdef RHINE_ANDROID_DIAG
+    qInfo("RMD_SWAP windowMs=%.3f swaps=%llu gaps=%d p50Ms=%.3f p95Ms=%.3f p99Ms=%.3f latestSyncMs=%.3f",
+          double(elapsedNs) / 1e6, static_cast<unsigned long long>(count - m_previousPresents),
+          int(gaps.size()), percentile(.5), percentile(.95), percentile(.99),
+          double(syncNs.load(std::memory_order_relaxed)) / 1e6);
+#endif
     const auto over = [&gaps](double milliseconds) {
         return int(std::count_if(gaps.begin(), gaps.end(),
                                  [milliseconds](double gap) { return gap > milliseconds; }));
@@ -625,6 +636,12 @@ void FrameProfiler::sample() {
         m_metrics.insert("hudDynamicDirtyPercent",
                          hudCanvas > 0 ? 100. * double(hudDynamicDirty) / double(hudCanvas) : 0.);
         m_metrics.insert("hudLayered", m_engine->hudLayered());
+#ifdef RHINE_ANDROID_DIAG
+        qInfo("RMD_HUD layered=%d paints=%llu staticPixels=%llu dynamicPixels=%llu dirtyPct=%.2f cullPct=%.2f",
+              int(m_engine->hudLayered()), qulonglong(hudPaints), qulonglong(hudStaticDirty),
+              qulonglong(hudDynamicDirty), hudCanvas ? 100. * hudDirty / hudCanvas : 0.,
+              cullSeen ? 100. * cullSkip / cullSeen : 0.);
+#endif
         m_metrics.insert("hudStaticCommands", int(m_engine->hudStaticCommands().size()));
         m_metrics.insert("hudDynamicCommands", int(m_engine->hudDynamicCommands().size()));
     }

@@ -362,8 +362,23 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             RhineRender::hotPathWindow().hudCommands.fetch_add(
                 quint64(m_engine->hudStaticCommands().size() +
                         m_engine->hudDynamicCommands().size()));
+#ifdef RHINE_ANDROID_DIAG
+            QElapsedTimer layerClock;
+            layerClock.start();
+#endif
             paintLayer(background, staticRegion, m_engine->hudStaticCommands(), true);
             paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands(), false);
+#ifdef RHINE_ANDROID_DIAG
+            static thread_local int samples = 0;
+            static thread_local qint64 totalNs = 0, totalCommands = 0;
+            totalNs += layerClock.nsecsElapsed();
+            totalCommands += (staticRegion.isEmpty() ? 0 : m_engine->hudStaticCommands().size()) +
+                             (dynamicRegion.isEmpty() ? 0 : m_engine->hudDynamicCommands().size());
+            if (++samples == 30) {
+                qInfo("RMD_LAYERS meanMs=%.3f meanCommands=%.1f", totalNs / 30e6, totalCommands / 30.);
+                totalNs = totalCommands = samples = 0;
+            }
+#endif
         }
         configure(background);
         configure(foreground);

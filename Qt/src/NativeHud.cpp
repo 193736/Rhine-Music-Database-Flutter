@@ -1174,6 +1174,13 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
 void NativeHud::drawMobile(double time, const QString &scope, double stageWidth) {
     if (commentsMode && ((!m_music->commentsAvailable()) ||
                          CommentsController::trackKey(m_music->current) != commentsTrackKey)) {
+#if defined(Q_OS_ANDROID) || defined(RHINE_ANDROID_DIAG)
+        if (qEnvironmentVariableIsSet("RHINE_PACE_DIAG")) {
+            qInfo("RMD_ROUTE commentsReset unavailable=%d trackChanged=%d",
+                  int(!m_music->commentsAvailable()),
+                  int(CommentsController::trackKey(m_music->current) != commentsTrackKey));
+        }
+#endif
         commentsMode = false;
     }
     auto mobile = sourceState();

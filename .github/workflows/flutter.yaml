@@ -20,6 +20,7 @@ env:
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
   ANDROID_NDK_ROOT: /usr/local/lib/android/sdk/ndk/30.0.16248370
+  RHINE_ANDROID_DIAG: '1'
   RHINE_BUILD_JOBS: '4'
 
 jobs:

@@ -490,6 +490,11 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
  * 离线测试与正式播放沿用同一入口，资源只从独立应用读取。
  */
 int main(int argc, char **argv) {
+#ifdef RHINE_ANDROID_DIAG
+    qputenv("RHINE_PACE_DIAG", "1");
+    qputenv("RHINE_HUD_PROBE", "1");
+    qputenv("RHINE_STEP_PROBE", "1");
+#endif
 #ifdef Q_OS_WIN
     const bool taskbarSelfTest = std::any_of(argv + 1, argv + argc, [](const char *arg) {
         return std::strcmp(arg, "--taskbar-self-test") == 0;

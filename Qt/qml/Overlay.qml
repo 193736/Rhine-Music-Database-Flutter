@@ -392,7 +392,7 @@ Item {
                             rhine.pointer("pointerleave", 0, 0);
                         }
                     }
-                    onPressed: {
+                    onPressed: function (mouse) {
                         inputLayer.forceActiveFocus();
                         pressOrigin = Qt.point(mouse.x, mouse.y);
                         pressMoved = false;

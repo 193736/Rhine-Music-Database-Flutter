@@ -413,6 +413,7 @@ if (flutterOnly) {
             // 显式钉住 cache 默认值：CMake 不会用源码里的新默认覆盖已有 cache。
             //   LTO / SIZE_OPT 与 build-android.cjs 同款，可用环境变量覆盖；
             //   NORMAL_RGBA8 必须与烘焙硬编码 RHINE_BAKE_NORMAL_RGBA8 同步，否则启动 qFatal。
+            `-DRHINE_ANDROID_DIAG=${process.env.RHINE_ANDROID_DIAG === '1' ? 'ON' : 'OFF'}`,
             `-DRHINE_ANDROID_LTO=${process.env.RHINE_ANDROID_LTO || 'full'}`,
             `-DRHINE_ANDROID_SIZE_OPT=${process.env.RHINE_ANDROID_SIZE_OPT || 'oz'}`,
             '-DRHINE_ANDROID_NORMAL_RGBA8=ON',
