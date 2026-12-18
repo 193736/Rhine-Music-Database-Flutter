@@ -290,6 +290,12 @@ void NativeHud::openModal(QString kind, bool returning) {
     if (kind == "discover" && m_music->isSiren()) {
         return;
     }
+    // 底栏顶层页会替换当前的歌曲上下文：这里必须退出评论模式，不能只把 modal 叠在上面。
+    // 否则从发现/搜索/设置返回时 commentsMode 仍为 true，页面会意外回到评论页。
+    if (commentsMode && (kind == "discover" || kind == "local" || kind == "search" || kind == "saved" ||
+                        kind == "settings")) {
+        commentsMode = false;
+    }
     if (modal == "confirm" && kind != modal) {
         m_confirm = {};
     }
