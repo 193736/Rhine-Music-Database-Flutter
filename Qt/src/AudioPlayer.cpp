@@ -276,7 +276,15 @@ AudioPlayer::AudioPlayer(std::function<void()> changed, bool allowSmartPlayback)
 void AudioPlayer::createPlayer() {
     releasePlayer();
     player = std::make_unique<QMediaPlayer>();
+    diagnosticMetaData = QMediaMetaData{};
     decodedOutput = std::make_unique<QAudioBufferOutput>();
+    // 元数据只在 Qt 报告变化时取一次并缓存：Android 上 metaData() 可能走
+    // MediaMetadataRetriever 远程探测并阻塞调用线程，诊断/采样路径不得反复触发。
+    QObject::connect(player.get(), &QMediaPlayer::metaDataChanged, player.get(), [this] {
+        if (player) {
+            diagnosticMetaData = player->metaData();
+        }
+    });
     const auto changed = playbackChanged;
     if (changed) {
         // 播放状态事件立即唤醒；进度无需依附 60Hz 的场景循环。
@@ -909,7 +917,8 @@ void AudioPlayer::diagnose(const QString &event) {
 }
 
 QJsonObject AudioPlayer::diagnosticState() const {
-    const auto metadata = player->metaData();
+    // 只用缓存值：此函数会被 500ms 性能采样与设置页重建调用，不能在此触发平台元数据探测。
+    const auto &metadata = diagnosticMetaData;
     const auto outputFormat = output.device().preferredFormat();
     bool codecConverted = false;
     auto codec = metadata.value(QMediaMetaData::AudioCodec).toInt(&codecConverted);
@@ -1072,6 +1081,7 @@ void AudioPlayer::releasePlayer() {
     }
     decodedOutput.reset();
     player.reset();
+    diagnosticMetaData = QMediaMetaData{};
     stream.reset();
     releaseAudioCacheSession();
 }

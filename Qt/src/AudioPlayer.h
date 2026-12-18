@@ -4,6 +4,7 @@
 #include <QAudioOutput>
 #include <QByteArray>
 #include <QMediaPlayer>
+#include <QMediaMetaData>
 #include <QMediaDevices>
 #include <QUrl>
 #include <QJsonObject>
@@ -82,6 +83,9 @@ class AudioPlayer {
     void startMediaSource(const QUrl &url, const CacheOptions &cacheOptions = {}, bool playlist = false);
     void releasePlayer();
     bool diagnosticsEnabled = false;
+    // 诊断快照只读缓存：Android 后端上 QMediaPlayer::metaData() 可能同步发起远程元数据探测，
+    // 不能在 500ms 采样/面板重建里反复调用（会阻塞 GUI 线程数百毫秒）。
+    QMediaMetaData diagnosticMetaData;
     QMetaObject::Connection decoderConnection;
     quint64 decoderObservation = 0;
     void observeDecodedBuffers();

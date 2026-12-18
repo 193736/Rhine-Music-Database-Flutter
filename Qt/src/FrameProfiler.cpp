@@ -824,16 +824,20 @@ void FrameProfiler::sample() {
     m_previousSceneFrames = sceneFrames;
     m_stepCount = 0;
     m_stepTotalMs = m_stepMaxMs = 0;
-    auto audio = m_engine->host.playbackSnapshot();
-    if (m_engine->app) {
-        const auto &player = m_engine->app->music.player;
-        audio["controllerFailed"] = player.failed;
-        audio["controllerLoading"] = player.loading;
-        audio["controllerPlaying"] = player.state["playing"].toBool();
-    }
-    m_metrics.insert("audio", audio.toVariantMap());
-    if (m_visible && m_detailsEnabled) {
-        updateTransitionDetails(audio);
+    // 音频快照会走平台查询（媒体元数据/输出设备枚举）：只在面板可见、录制或写 CSV 时读取。
+    // 诊断构建下采样定时器随窗口常开，不能为无人读取的指标每 500ms 走一遍平台查询。
+    if (m_visible || m_recording || file.isOpen()) {
+        auto audio = m_engine->host.playbackSnapshot();
+        if (m_engine->app) {
+            const auto &player = m_engine->app->music.player;
+            audio["controllerFailed"] = player.failed;
+            audio["controllerLoading"] = player.loading;
+            audio["controllerPlaying"] = player.state["playing"].toBool();
+        }
+        m_metrics.insert("audio", audio.toVariantMap());
+        if (m_visible && m_detailsEnabled) {
+            updateTransitionDetails(audio);
+        }
     }
     // 详情按自己的节奏重建：面板收起时完全不建，展开时默认 1 s 一次。
     // headline 仍然每次采样都刷——它只有一行，重排成本可以忽略。

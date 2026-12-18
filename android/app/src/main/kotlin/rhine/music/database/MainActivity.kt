@@ -49,6 +49,25 @@ class MainActivity : QtActivityBase() {
     override fun onResume() {
         super.onResume()
         RhineWindowBridge.configureWindow(this)
+        // Ask for a seamless high refresh rate on the current resolution.
+        // Android retains control of power and thermal limits.
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            @Suppress("DEPRECATION")
+            val screen = windowManager.defaultDisplay
+            val current = screen.mode
+            val hz = screen.supportedModes
+                .filter { it.physicalWidth == current.physicalWidth &&
+                    it.physicalHeight == current.physicalHeight &&
+                    it.refreshRate <= 120.5f }
+                .maxOfOrNull { it.refreshRate } ?: 0f
+            val params = window.attributes
+            val requested = if (hz > 60.5f) hz else 0f
+            if (params.preferredDisplayModeId == 0 &&
+                params.preferredRefreshRate != requested) {
+                params.preferredRefreshRate = requested
+                window.attributes = params
+            }
+        }
         try {
             RhineWindowBridge.resume()
             // Surface 重建是异步的：onResume 这一次可能仍落在"窗口可见但表面未就绪"
