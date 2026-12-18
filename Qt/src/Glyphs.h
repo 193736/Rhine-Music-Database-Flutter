@@ -102,7 +102,12 @@ class Glyphs : public QObject {
         QImage background;
         QPoint origin;
     };
+#ifdef Q_OS_ANDROID
+    QCache<QByteArray, RasterText> scrollText{16 * 1024 * 1024};
+    QCache<QByteArray, RasterText> rasterText{16 * 1024 * 1024};
+#else
     QCache<QByteArray, RasterText> rasterText{32 * 1024 * 1024};
+#endif
     QCache<QByteArray, bool> rasterCandidates{512 * 1024};
     QImage rasterScratch;
     quint64 rasterHits = 0;

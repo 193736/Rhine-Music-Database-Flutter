@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "RmdHudScope.h"
 #include "FrameProfiler.h"
 #include "AppleTransitionPlan.h"
 #include "AudioOutputFormat.h"
@@ -541,6 +542,7 @@ void FrameProfiler::updateSampling() {
 
 /** 聚合半秒内的实际呈现事件，保留帧间隔尾部和峰值；采样本身不请求场景绘制。 */
 void FrameProfiler::sample() {
+    RMD_HUD_SCOPE(rmdTimer, "profiler");
     const auto now = clock.nsecsElapsed();
     const auto elapsedNs = qMax<qint64>(1, now - m_previousSampleNs);
     const auto process = readProcessMetrics();

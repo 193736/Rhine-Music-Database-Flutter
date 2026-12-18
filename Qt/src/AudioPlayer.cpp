@@ -1,4 +1,5 @@
 #include "AudioPlayer.h"
+#include "RmdHudScope.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -282,6 +283,7 @@ void AudioPlayer::createPlayer() {
     // MediaMetadataRetriever 远程探测并阻塞调用线程，诊断/采样路径不得反复触发。
     QObject::connect(player.get(), &QMediaPlayer::metaDataChanged, player.get(), [this] {
         if (player) {
+            RMD_HUD_SCOPE(rmdTimer, "metadata");
             diagnosticMetaData = player->metaData();
         }
     });

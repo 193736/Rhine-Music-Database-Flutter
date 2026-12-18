@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "RmdHudScope.h"
 #include "Hud.h"
 #include "Engine.h"
 #include "render/HotPathProbe.h"
@@ -225,6 +226,7 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 /** 独立保存静态与动态 HUD 像素，重画并上传发生变化的区域。 */
 QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData) {
+    RMD_HUD_SCOPE(rmdTimer, "hudNode");
     RhineRender::hudPaintStats().paintNodeCalls.fetch_add(1, std::memory_order_relaxed);
 #if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     // Diagnostic A/B keeps input and HUD command generation active while removing rasterization and upload.

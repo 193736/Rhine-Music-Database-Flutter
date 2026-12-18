@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "RmdHudScope.h"
 #include "Glyphs.h"
 #include <QFile>
 #include <QCoreApplication>
@@ -17,6 +18,7 @@
 #include <QRadialGradient>
 #include <QRegularExpression>
 #include <cmath>
+#include <mutex>
 #include "render/HudPaintStats.h"
 #if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
 #include <QDataStream>
@@ -444,6 +446,19 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
             if (m_stoppingPrefetch.load()) {
                 return;
             }
+            // Prefetch is speculative. Never queue up behind a foreground draw.
+#ifdef Q_OS_ANDROID
+            if (item.needsLayout) {
+                std::unique_lock<QRecursiveMutex> guard(mutex, std::try_to_lock);
+                if (guard.owns_lock()) layoutText(item.text, item.weight, 0, workerFonts);
+            } else {
+                for (const auto ch : item.text) {
+                    std::unique_lock<QRecursiveMutex> guard(mutex, std::try_to_lock);
+                    if (!guard.owns_lock()) break;
+                    glyph(QString(ch), item.weight, workerFonts);
+                }
+            }
+#else
             QMutexLocker lock(&mutex);
             if (item.needsLayout) {
                 layoutText(item.text, item.weight, 0, workerFonts);
@@ -452,6 +467,7 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
                     glyph(QString(ch), item.weight, workerFonts);
                 }
             }
+#endif
         }
     });
 }
@@ -707,7 +723,10 @@ void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QIm
 }
 void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
                             bool cacheText) {
+    RMD_HUD_SCOPE(rmdTimer, "glyphLock");
     QMutexLocker lock(&mutex);
+    RMD_HUD_FINISH(rmdTimer);
+    RMD_HUD_SCOPE(rmdDraw, "glyphDraw");
     c.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     // 分段探针（RHINE_HUD_PROBE=1）：按操作类型累计 QPainter 耗时，判断该缓存哪一类。
     static const bool opTiming = qEnvironmentVariableIntValue("RHINE_HUD_PROBE") == 1;
@@ -1227,6 +1246,71 @@ bool Glyphs::drawRasterCommand(QPainter &ctx, const QJsonArray &command) {
     }
     QByteArray key;
     QDataStream stream(&key, QIODevice::WriteOnly);
+#ifdef Q_OS_ANDROID
+    // Store only ink. Clip once at composition time, including partially visible rows.
+    static const bool reuseInk = qEnvironmentVariable("RHINE_SCROLL_INK") != QLatin1String("0");
+    if (reuseInk && command[0].toString() == "text" && command.size() >= 8 &&
+        transform.type() <= QTransform::TxScale && transform.m11() > 0 && transform.m22() > 0 &&
+        command[4].toDouble() > 0 && command[1].toString().size() <= 512) {
+        const auto pos = transform.map(QPointF(command[2].toDouble(), command[3].toDouble()));
+        if (!(std::abs(pos.x()) < 1e7 && std::abs(pos.y()) < 1e7))
+            return false;
+        // Quantize to quarter device pixels, maximum shift 1/8 pixel.
+        const QPoint anchor(int(std::floor(pos.x())), int(std::floor(pos.y())));
+        const QPointF phase(std::round((pos.x()-anchor.x())*4)/4,
+                            std::round((pos.y()-anchor.y())*4)/4);
+        QJsonArray local = command;
+        local[2] = 0;
+        local[3] = 0;
+        const QTransform shape(transform.m11(), 0, 0, transform.m22(), phase.x(), phase.y());
+        stream << local << shape << quint32(ctx.renderHints()) << quint32(deviceImage->format());
+        auto *tile = scrollText.object(key);
+#ifdef RHINE_ANDROID_DIAG
+        static thread_local unsigned queries = 0, hits = 0;
+        hits += tile != nullptr;
+        if (++queries == 1000) {
+            qInfo("RMD_INK hits=%u queries=1000 bytes=%lld", hits, qlonglong(scrollText.totalCost()));
+            queries = hits = 0;
+        }
+#endif
+        if (!tile) {
+            const QRect box = rasterCommandBounds(local, shape);
+            if (box.isEmpty() || qint64(box.width()) * box.height() > 256 * 1024)
+                return false;
+            auto item = std::make_unique<RasterText>();
+            item->origin = box.topLeft();
+            item->image = QImage(box.size(), deviceImage->format());
+            if (item->image.isNull()) return false;
+            item->image.setColorSpace(deviceImage->colorSpace());
+            item->image.fill(Qt::transparent);
+            QPainter ink(&item->image);
+            if (!ink.isActive()) return false;
+            ink.setRenderHints(ctx.renderHints());
+            ink.setWorldTransform(QTransform(shape.m11(), 0, 0, shape.m22(),
+                                             phase.x()-box.x(), phase.y()-box.y()));
+            text(ink, local[1].toString(), 0, 0, local[4].toDouble(), local[5].toString(),
+                 local[6].toDouble(), color(local[7]));
+            ink.end();
+            const int cost = int(item->image.sizeInBytes() + key.size() + 128);
+            if (!scrollText.insert(key, item.release(), cost)) return false;
+            tile = scrollText.object(key);
+            if (!tile) return false;
+        } else {
+            ++rasterHits;
+        }
+        ctx.save();
+        ctx.setWorldTransform(QTransform());
+        bool ok = false;
+        const auto inv = ctx.deviceTransform().inverted(&ok);
+        if (ok) {
+            ctx.setWorldTransform(inv);
+            ctx.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            ctx.drawImage(anchor + tile->origin, tile->image);
+        }
+        ctx.restore();
+        return ok;
+    }
+#endif
     const bool mask = command[0].toString() == "right-mask";
     if (mask && ctx.hasClipping()) {
         const auto clip = transform.map(ctx.clipPath());
@@ -1312,6 +1396,9 @@ bool Glyphs::drawRasterCommand(QPainter &ctx, const QJsonArray &command) {
 
 void Glyphs::clearRasterCache() {
     QMutexLocker lock(&mutex);
+#ifdef Q_OS_ANDROID
+    scrollText.clear();
+#endif
     rasterText.clear();
     rasterCandidates.clear();
     rasterScratch = QImage();
@@ -1320,7 +1407,11 @@ void Glyphs::clearRasterCache() {
 
 int Glyphs::rasterCacheBytes() {
     QMutexLocker lock(&mutex);
-    return rasterText.totalCost() + int(rasterScratch.sizeInBytes());
+    int bytes = rasterText.totalCost() + int(rasterScratch.sizeInBytes());
+#ifdef Q_OS_ANDROID
+    bytes += scrollText.totalCost();
+#endif
+    return bytes;
 }
 
 quint64 Glyphs::rasterCacheHits() {

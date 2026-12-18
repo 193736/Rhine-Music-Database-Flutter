@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "RmdHudScope.h"
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 #include <ctime>
 #endif
@@ -1022,6 +1023,7 @@ void Engine::publishHudFrame() {
     emit hudUpdated();
 }
 void Engine::tick() {
+    RMD_HUD_SCOPE(rmdTimer, "tick");
 #ifdef RHINE_ANDROID_DIAG
     if (!m_visible) {
         RhineRender::hudPaintStats().hiddenTicks.fetch_add(1, std::memory_order_relaxed);
@@ -1030,6 +1032,10 @@ void Engine::tick() {
     const qint64 enterNs = clock.nsecsElapsed();
     if (m_paceEnterNs != 0) {
         const qint64 gap = enterNs - m_paceEnterNs;
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+        if (gap >= 50000000 && m_visible && timer.isActive() && !m_sleeping)
+            qInfo("RMD_TICK_GAP ms=%.3f activeAtEntry=1", double(gap)/1e6);
+#endif
         m_paceGapSum += gap;
         m_paceGapMax = qMax(m_paceGapMax, gap);
     }
@@ -2518,6 +2524,7 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
 }
 
 void Engine::step(double time) {
+    RMD_HUD_SCOPE(rmdStep, "step");
     if (!ready()) {
         return;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
