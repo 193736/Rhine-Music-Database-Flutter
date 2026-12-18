@@ -1218,7 +1218,9 @@ void Engine::tick() {
         rmdNextNs += period;
         // Do not replay missed frames or spin a zero timer after an overrun.
         if (rmdNextNs <= done) rmdNextNs = done + 1000000;
-        intervalMs = int(qBound<qint64>(1, (rmdNextNs - done + 500000) / 1000000, 100));
+        // Qt 6.8 的 qBound 有两个混合类型重载；这里统一到 qint64，避开模板歧义。
+        const qint64 rmdIntervalMs = std::clamp<qint64>((rmdNextNs - done + 500000) / 1000000, 1, 100);
+        intervalMs = int(rmdIntervalMs);
 #ifdef RHINE_ANDROID_DIAG
         if (now - rmdLastRateLog >= 1000) {
             rmdLastRateLog = now;
