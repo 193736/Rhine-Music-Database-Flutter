@@ -360,6 +360,11 @@ target_include_directories(
 target_compile_definitions(
     RhineCore PUBLIC RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}" RHINE_VERSION="${PROJECT_VERSION}"
                      RHINE_RELEASE_BUILD=$<BOOL:${RHINE_RELEASE_BUILD}>)
+# 诊断开关必须同时给 RhineCore：NativeHud.cpp 在这个静态库里（上一版只给了主目标，
+# RMD_PAGE pageKey 计数因此没编进去，FrameProfiler 的 RMD_PAGE 却是主目标所以看得到）。
+if(ANDROID AND RHINE_ANDROID_DIAG)
+    target_compile_definitions(RhineCore PRIVATE RHINE_ANDROID_DIAG=1)
+endif()
 target_link_libraries(
     RhineCore
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
