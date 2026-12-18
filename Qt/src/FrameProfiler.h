@@ -157,6 +157,8 @@ class FrameProfiler : public QObject {
     QElapsedTimer clock;
     QElapsedTimer syncTimer;
     QElapsedTimer renderTimer;
+    // Render-thread timestamps in the same monotonic domain as presentNs.
+    qint64 rmdSyncStart = 0, rmdSyncEnd = 0, rmdRenderStart = 0, rmdRenderEnd = 0;
     std::atomic<bool> m_enabled{false};
     std::atomic<qint64> syncNs{0};
     std::atomic<qint64> submitNs{0};

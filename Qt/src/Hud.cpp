@@ -274,21 +274,29 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     const QSize pixels(qMax(1, qRound(logical.width() * dpr * texScale)),
                        qMax(1, qRound(logical.height() * dpr * texScale)));
     const bool layered = m_engine && m_engine->hudLayered();
+    QSize foregroundPixels = pixels;
+#ifdef Q_OS_ANDROID
+    if (layered && !qEnvironmentVariableIsSet("RHINE_HUD_TEXTURE_SCALE")) {
+        const double scale = qMin(texScale, 64 / 100.0);
+        foregroundPixels = QSize(qMax(1, qRound(logical.width()*dpr*scale)),
+                                 qMax(1, qRound(logical.height()*dpr*scale)));
+    }
+#endif
     const bool geometryChanged = m_renderedSize != logical;
     m_renderedSize = logical;
     // item 逻辑坐标 → 纹理像素：脏区按比例换算并向外取整 1 像素，避免取整切掉边缘。
-    auto pixelRegion = [&](const QRectF &dirty, bool full) {
+    auto pixelRegion = [&](const QRectF &dirty, bool full, const QSize &grid) {
         if (full || dirty.isNull()) {
-            return QRect(QPoint(0, 0), pixels);
+            return QRect(QPoint(0, 0), grid);
         }
-        const double sx = double(pixels.width()) / logical.width();
-        const double sy = double(pixels.height()) / logical.height();
+        const double sx = double(grid.width()) / logical.width();
+        const double sy = double(grid.height()) / logical.height();
         const QRect cover(qFloor(dirty.x() * sx), qFloor(dirty.y() * sy),
                           qCeil(dirty.width() * sx) + 1, qCeil(dirty.height() * sy) + 1);
-        return cover.intersected(QRect(QPoint(0, 0), pixels));
+        return cover.intersected(QRect(QPoint(0, 0), grid));
     };
     auto paintLayer = [&](QSGSimpleTextureNode *target, const QRect &region,
-                          const QJsonArray &commands, bool isStatic) {
+                          const QJsonArray &commands, bool isStatic, const QSize &grid) {
         if (region.isEmpty()) {
             return;
         }
@@ -296,7 +304,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         stats.paints.fetch_add(1, std::memory_order_relaxed);
         stats.dirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
                                     std::memory_order_relaxed);
-        stats.canvasPixels.fetch_add(quint64(pixels.width()) * quint64(pixels.height()),
+        stats.canvasPixels.fetch_add(quint64(grid.width()) * quint64(grid.height()),
                                      std::memory_order_relaxed);
         // [hud-layers] 分层账本：静态层 / 动态层各自画了多少像素，诊断能直接看出分层是否生效。
         if (isStatic) {
@@ -308,24 +316,24 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             stats.dynamicDirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
                                                std::memory_order_relaxed);
         }
-        if (region == QRect(QPoint(0, 0), pixels)) {
+        if (region == QRect(QPoint(0, 0), grid)) {
             stats.fullCanvasPaints.fetch_add(1, std::memory_order_relaxed);
         } else {
             stats.partialPaints.fetch_add(1, std::memory_order_relaxed);
         }
         auto texture = static_cast<RhineRender::HudUploadTexture *>(target->texture());
-        texture->paintRegion(pixels, region, [&](QPainter &painter) {
-            painter.scale(double(pixels.width()) / logical.width(),
-                          double(pixels.height()) / logical.height());
+        texture->paintRegion(grid, region, [&](QPainter &painter) {
+            painter.scale(double(grid.width()) / logical.width(),
+                          double(grid.height()) / logical.height());
             painter.scale(height() / 1080, height() / 1080);
             paintCommands(&painter, commands);
         });
     };
-    auto configure = [&](QSGSimpleTextureNode *target) {
+    auto configure = [&](QSGSimpleTextureNode *target, const QSize &grid) {
         target->setRect(0, 0, logical.width(), logical.height());
-        target->setSourceRect(QRectF(QPointF(), pixels));
+        target->setSourceRect(QRectF(QPointF(), grid));
         // 纹理被缩过就必须线性过滤，否则文字边缘会出锯齿块。
-        target->setFiltering((smooth() || texScale < 1.0) ? QSGTexture::Linear : QSGTexture::Nearest);
+        target->setFiltering((smooth() || texScale < 1.0 || grid != pixels) ? QSGTexture::Linear : QSGTexture::Nearest);
         target->markDirty(QSGNode::DirtyMaterial);
     };
     if (layered) {
@@ -357,12 +365,12 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         auto bgTex = static_cast<RhineRender::HudUploadTexture *>(background->texture());
         auto fgTex = static_cast<RhineRender::HudUploadTexture *>(foreground->texture());
         const bool bgResized = geometryChanged || bgTex->textureSize() != pixels;
-        const bool fgResized = geometryChanged || fgTex->textureSize() != pixels;
+        const bool fgResized = geometryChanged || fgTex->textureSize() != foregroundPixels;
         const QRect staticRegion =
-            (m_staticDirty || bgResized) ? pixelRegion(m_pendingStatic, m_staticFullRepaint || bgResized)
+            (m_staticDirty || bgResized) ? pixelRegion(m_pendingStatic, m_staticFullRepaint || bgResized, pixels)
                                          : QRect();
         const QRect dynamicRegion =
-            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized)
+            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized, foregroundPixels)
                                           : QRect();
         if (!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) {
             // 与单层路径同一口径：一帧记一次 paints，命令条数记两段之和，
@@ -376,8 +384,8 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             QElapsedTimer layerClock;
             layerClock.start();
 #endif
-            paintLayer(background, staticRegion, m_engine->hudStaticCommands(), true);
-            paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands(), false);
+            paintLayer(background, staticRegion, m_engine->hudStaticCommands(), true, pixels);
+            paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands(), false, foregroundPixels);
 #ifdef RHINE_ANDROID_DIAG
             static thread_local int samples = 0;
             static thread_local qint64 totalNs = 0, totalCommands = 0;
@@ -390,8 +398,8 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             }
 #endif
         }
-        configure(background);
-        configure(foreground);
+        configure(background, pixels);
+        configure(foreground, foregroundPixels);
         m_staticDirty = false;
         m_dynamicDirty = false;
         m_staticFullRepaint = false;
@@ -415,7 +423,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                         : new RhineRender::HudUploadTexture(rhi);
     const bool resized = geometryChanged || texture->textureSize() != pixels;
     const QRect region =
-        (m_dynamicDirty || resized) ? pixelRegion(m_pendingDirty, m_fullRepaint || resized) : QRect();
+        (m_dynamicDirty || resized) ? pixelRegion(m_pendingDirty, m_fullRepaint || resized, pixels) : QRect();
     if (!node) {
         node = new QSGSimpleTextureNode();
         node->setTexture(texture);
@@ -443,7 +451,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             paint(&painter);
         });
     }
-    configure(node);
+    configure(node, pixels);
     // 单层路径没有静态层：把静态层的待绘状态一并清掉，否则 scheduleUpdate 会
     // 因为一个永远消费不掉的 m_staticDirty 而每帧都整窗重画。
     m_dynamicDirty = false;

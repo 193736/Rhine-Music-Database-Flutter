@@ -444,6 +444,12 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
 #else
     constexpr auto windowInput = WakeSource::Input;
 #endif
+#ifdef Q_OS_ANDROID
+    if (event->type() == QEvent::TouchBegin || event->type() == QEvent::TouchUpdate ||
+        event->type() == QEvent::TouchEnd || event->type() == QEvent::MouseButtonPress ||
+        (event->type() == QEvent::MouseMove && m_pressed) || event->type() == QEvent::Wheel)
+        rmdTouchNs = clock.nsecsElapsed();
+#endif
     switch (event->type()) {
     case QEvent::MouseButtonPress:
         m_pressed = true;
@@ -746,6 +752,10 @@ void Engine::wake(WakeSource source) {
         // 恢复时接续视觉时钟，不能把整段待机时间推进到弹簧和拖动惯性中。
         m_lastTickNs = clock.nsecsElapsed();
         const int resumeMs = frameIntervalMs();
+#ifdef Q_OS_ANDROID
+        rmdWakeNs = m_lastTickNs;
+        rmdNextNs = rmdDueNs = 0;
+#endif
         timer.start(resumeMs > 0 ? resumeMs : 0);
     }
     if (source != WakeSource::ArchiveMotion && m_waitingForScene && timer.isActive()) {
@@ -1041,6 +1051,19 @@ void Engine::tick() {
     }
     m_paceEnterNs = enterNs;
     const auto now = clock.elapsed();
+#ifdef Q_OS_ANDROID
+#ifdef RHINE_ANDROID_DIAG
+    if (rmdWakeNs || (rmdDueNs && enterNs > rmdDueNs + 16000000)) {
+        const qint64 origin = rmdWakeNs ? rmdWakeNs : rmdDueNs;
+        const double waitMs = double(enterNs - origin) / 1e6;
+        if (waitMs >= 16 || rmdWakeNs)
+            qInfo("RMD_LOOP kind=%s delayMs=%.3f touchAgeMs=%.3f",
+                  rmdWakeNs ? "restart" : "late", waitMs,
+                  rmdTouchNs ? double(enterNs - rmdTouchNs) / 1e6 : -1.);
+    }
+#endif
+    rmdWakeNs = rmdDueNs = 0;
+#endif
     // 详情淡入宽限期：用真实墙钟（clock.elapsed）判定，必须在 tick() 层。
     // 死锁成因：scene.changed() 只在 sample() 末尾更新，sample() 只在 reuse==false 时
     // 被调用，reuse 却又依赖 scene.changed()；一旦引擎休眠就再也出不来。而 m_detail
@@ -1180,7 +1203,37 @@ void Engine::tick() {
     if (rotationOnly) {
         intervalMs = 33;
     }
+#ifdef Q_OS_ANDROID
+    // Only pace active compact HUD frames. Never force a sleeping scene to draw.
+    const bool recentTouch = rmdTouchNs && enterNs - rmdTouchNs < 350000000;
+    const bool movingHud = recentTouch || app->hud.animating(m_animationTime) || hudTransition;
+    if (compact && movingHud && !rotationOnly && fixedMs <= 0 &&
+        (hudTransition || sceneRevision() == previousSceneRevision) && displayPeriodNs > 0) {
+        // Optional override is for a verified 120 Hz panel with a stale Qt screen rate.
+        static const bool boost = true;
+        const qint64 period = boost && recentTouch ? 8333333 : qMax<qint64>(8333333, displayPeriodNs);
+        const qint64 done = clock.nsecsElapsed();
+        if (!rmdNextNs || enterNs - rmdNextNs > period || rmdNextNs - enterNs > period)
+            rmdNextNs = enterNs;
+        rmdNextNs += period;
+        // Do not replay missed frames or spin a zero timer after an overrun.
+        if (rmdNextNs <= done) rmdNextNs = done + 1000000;
+        intervalMs = int(qBound<qint64>(1, (rmdNextNs - done + 500000) / 1000000, 100));
+#ifdef RHINE_ANDROID_DIAG
+        if (now - rmdLastRateLog >= 1000) {
+            rmdLastRateLog = now;
+            qInfo("RMD_RATE qtHz=%.2f targetHz=%.2f stepMs=%.3f timerMs=%d",
+                  1e9 / double(displayPeriodNs), 1e9 / double(period), double(stepNs)/1e6, intervalMs);
+        }
+#endif
+    } else {
+        rmdNextNs = 0;
+    }
+#endif
     timer.setInterval(fixedMs > 0 ? fixedMs : intervalMs);
+#ifdef Q_OS_ANDROID
+    rmdDueNs = clock.nsecsElapsed() + qint64(timer.interval()) * 1000000;
+#endif
     // 排障专用：RHINE_DIAG_ANIMATE=1 时永不休眠。静止场景下引擎会主动休眠、
     // presented 不再增长，那时测出来的"帧率"是没有负载的数字，A/B 对比没有意义。
     static const bool forceAnimate = qEnvironmentVariableIsSet("RHINE_DIAG_ANIMATE");

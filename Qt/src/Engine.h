@@ -521,6 +521,8 @@ class Engine : public QObject {
     void submitTextureAdmission(const QString &musicKey);
     Glyphs m_glyphs;
     QTimer timer, mediaTimer;
+    qint64 rmdWakeNs = 0, rmdDueNs = 0, rmdNextNs = 0;
+    qint64 rmdTouchNs = 0, rmdLastRateLog = -2000;
     bool m_started = false;
     bool m_visible = true;
     bool m_sleeping = false;

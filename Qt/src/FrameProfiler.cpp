@@ -257,6 +257,10 @@ void FrameProfiler::attach(QQuickWindow *window) {
         window, &QQuickWindow::beforeSynchronizing, this,
         [this] {
             syncTimer.invalidate();
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            rmdSyncStart = clock.nsecsElapsed();
+            rmdSyncEnd = rmdRenderStart = rmdRenderEnd = 0;
+#endif
             if (m_enabled.load(std::memory_order_relaxed)) {
                 syncTimer.start();
             }
@@ -267,6 +271,9 @@ void FrameProfiler::attach(QQuickWindow *window) {
         [this] {
             if (m_enabled.load(std::memory_order_relaxed) && syncTimer.isValid()) {
                 syncNs.store(syncTimer.nsecsElapsed(), std::memory_order_relaxed);
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            rmdSyncEnd = clock.nsecsElapsed();
+#endif
             }
         },
         Qt::DirectConnection);
@@ -274,6 +281,9 @@ void FrameProfiler::attach(QQuickWindow *window) {
         window, &QQuickWindow::beforeRendering, this,
         [this] {
             renderTimer.invalidate();
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            rmdRenderStart = clock.nsecsElapsed();
+#endif
             if (m_enabled.load(std::memory_order_relaxed)) {
                 renderTimer.start();
                 QMutexLocker lock(&m_gapMutex);
@@ -294,6 +304,9 @@ void FrameProfiler::attach(QQuickWindow *window) {
         [this, window] {
             if (m_enabled.load(std::memory_order_relaxed) && renderTimer.isValid()) {
                 submitNs.store(renderTimer.nsecsElapsed(), std::memory_order_relaxed);
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            rmdRenderEnd = clock.nsecsElapsed();
+#endif
 #ifdef Q_OS_DARWIN
                 RhineRender::observeMetalWindow(window);
 #else
@@ -310,6 +323,16 @@ void FrameProfiler::attach(QQuickWindow *window) {
             }
             const auto now = clock.nsecsElapsed();
             const auto previous = presentNs.exchange(now, std::memory_order_relaxed);
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            if (previous && now - previous >= 20000000) {
+                const bool ordered = previous <= rmdSyncStart && rmdSyncStart <= rmdSyncEnd &&
+                    rmdSyncEnd <= rmdRenderStart && rmdRenderStart <= rmdRenderEnd && rmdRenderEnd <= now;
+                auto ms = [ordered](qint64 v) { return ordered ? double(v) / 1e6 : -1.; };
+                qInfo("RMD_FRAME gapMs=%.3f preMs=%.3f syncMs=%.3f prepareMs=%.3f renderMs=%.3f tailMs=%.3f",
+                      double(now-previous)/1e6, ms(rmdSyncStart-previous), ms(rmdSyncEnd-rmdSyncStart),
+                      ms(rmdRenderStart-rmdSyncEnd), ms(rmdRenderEnd-rmdRenderStart), ms(now-rmdRenderEnd));
+            }
+#endif
             presentGapNs.store(previous ? now - previous : 0, std::memory_order_relaxed);
             presents.fetch_add(1, std::memory_order_relaxed);
             QMutexLocker lock(&m_gapMutex);
