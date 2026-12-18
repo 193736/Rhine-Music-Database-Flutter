@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include "render/HudPaintStats.h"
 
 namespace {
 using ArchivePlaylistState = MusicLibrary::ArchivePlaylistState;
@@ -1399,6 +1400,30 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     } else if (modal == "search") {
         pageKey += ":" + m_music->searchKind;
     }
+#ifdef RHINE_ANDROID_DIAG
+    // 逻辑页生命周期账本。FullMode 只有一个常驻 Hud(QQuickPaintedItem)，没有 per-page QObject；
+    // pageKey 是本帧真正参与 HUD 命令构建的页面身份，只在变化时计数，不能用 modal/commentsMode
+    // 这类状态位代替「某页正在绘制」的证据。
+    {
+        static QString previousDiagPage;
+        static QSet<QString> seenDiagPages;
+        if (pageKey != previousDiagPage) {
+            auto &stats = RhineRender::hudPaintStats();
+            if (!previousDiagPage.isEmpty()) {
+                stats.pageHides.fetch_add(1, std::memory_order_relaxed);
+            }
+            stats.pageShows.fetch_add(1, std::memory_order_relaxed);
+            const bool created = !seenDiagPages.contains(pageKey);
+            if (created) {
+                seenDiagPages.insert(pageKey);
+                stats.pageCreates.fetch_add(1, std::memory_order_relaxed);
+            }
+            qInfo("RMD_PAGE switch from=%s to=%s created=%d seen=%d", qPrintable(previousDiagPage),
+                  qPrintable(pageKey), int(created), int(seenDiagPages.size()));
+            previousDiagPage = pageKey;
+        }
+    }
+#endif
     using ScenePage = ResponsiveHudTransition::ScenePage;
     auto scenePage = ScenePage::Other;
     if (m_responsive.showsSongPage()) {

@@ -636,6 +636,35 @@ void FrameProfiler::sample() {
         m_metrics.insert("hudDynamicDirtyPercent",
                          hudCanvas > 0 ? 100. * double(hudDynamicDirty) / double(hudCanvas) : 0.);
         m_metrics.insert("hudLayered", m_engine->hudLayered());
+        // 生命周期账本：逻辑 pageKey / Hud update 请求 / paintNode 调用 / 整窗与局部 paint。
+        // 只表示计数，不把 commentsMode 等状态位当作某页正在绘制的证据。
+        const quint64 pageShows = hud.pageShows.exchange(0, std::memory_order_relaxed);
+        const quint64 pageHides = hud.pageHides.exchange(0, std::memory_order_relaxed);
+        const quint64 pageCreates = hud.pageCreates.exchange(0, std::memory_order_relaxed);
+        const quint64 updateRequests = hud.updateRequests.exchange(0, std::memory_order_relaxed);
+        const quint64 paintNodeCalls = hud.paintNodeCalls.exchange(0, std::memory_order_relaxed);
+        const quint64 fullCanvasPaints = hud.fullCanvasPaints.exchange(0, std::memory_order_relaxed);
+        const quint64 partialPaints = hud.partialPaints.exchange(0, std::memory_order_relaxed);
+        const quint64 animatingTicks = hud.animatingTicks.exchange(0, std::memory_order_relaxed);
+        const quint64 hiddenTicks = hud.hiddenTicks.exchange(0, std::memory_order_relaxed);
+        const quint64 hiddenWakes = hud.hiddenWakes.exchange(0, std::memory_order_relaxed);
+        m_metrics.insert("hudPageShows", qulonglong(pageShows));
+        m_metrics.insert("hudPageHides", qulonglong(pageHides));
+        m_metrics.insert("hudPageCreates", qulonglong(pageCreates));
+        m_metrics.insert("hudUpdateRequests", qulonglong(updateRequests));
+        m_metrics.insert("hudPaintNodeCalls", qulonglong(paintNodeCalls));
+        m_metrics.insert("hudFullPaints", qulonglong(fullCanvasPaints));
+        m_metrics.insert("hudPartialPaints", qulonglong(partialPaints));
+        m_metrics.insert("hudAnimatingTicks", qulonglong(animatingTicks));
+        m_metrics.insert("hudHiddenTicks", qulonglong(hiddenTicks));
+        m_metrics.insert("hudHiddenWakes", qulonglong(hiddenWakes));
+#ifdef RHINE_ANDROID_DIAG
+        qInfo("RMD_PAGE shows=%llu hides=%llu creates=%llu updReq=%llu paintNode=%llu fullPaints=%llu partialPaints=%llu animTicks=%llu hiddenTicks=%llu hiddenWakes=%llu",
+              qulonglong(pageShows), qulonglong(pageHides), qulonglong(pageCreates),
+              qulonglong(updateRequests), qulonglong(paintNodeCalls), qulonglong(fullCanvasPaints),
+              qulonglong(partialPaints), qulonglong(animatingTicks), qulonglong(hiddenTicks),
+              qulonglong(hiddenWakes));
+#endif
 #ifdef RHINE_ANDROID_DIAG
         qInfo("RMD_HUD layered=%d paints=%llu staticPixels=%llu dynamicPixels=%llu dirtyPct=%.2f cullPct=%.2f",
               int(m_engine->hudLayered()), qulonglong(hudPaints), qulonglong(hudStaticDirty),

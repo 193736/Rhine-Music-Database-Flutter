@@ -31,6 +31,7 @@
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 #include "render/HudDirtyRect.h"
 #include "render/HudLayers.h"
+#include "render/HudPaintStats.h"
 #endif
 #include <QAccessible>
 #include <QCoreApplication>
@@ -709,6 +710,11 @@ void Engine::wake(WakeSource source) {
         break;
     }
     ++m_wakes;
+#ifdef RHINE_ANDROID_DIAG
+    if (!m_visible) {
+        RhineRender::hudPaintStats().hiddenWakes.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     const bool wasSleeping = m_sleeping;
     const auto now = clock.elapsed();
     if (source == WakeSource::Input || source == WakeSource::HudInput || source == WakeSource::ArchiveMotion) {
@@ -1016,6 +1022,11 @@ void Engine::publishHudFrame() {
     emit hudUpdated();
 }
 void Engine::tick() {
+#ifdef RHINE_ANDROID_DIAG
+    if (!m_visible) {
+        RhineRender::hudPaintStats().hiddenTicks.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     const qint64 enterNs = clock.nsecsElapsed();
     if (m_paceEnterNs != 0) {
         const qint64 gap = enterNs - m_paceEnterNs;
@@ -1125,6 +1136,11 @@ void Engine::tick() {
     }
     const qint64 stepStartNs = clock.nsecsElapsed();
     step(m_animationTime);
+#ifdef RHINE_ANDROID_DIAG
+    if (app->hud.animating(m_animationTime)) {
+        RhineRender::hudPaintStats().animatingTicks.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     const qint64 stepNs = clock.nsecsElapsed() - stepStartNs;
     m_paceStepSum += stepNs;
     m_paceStepMax = qMax(m_paceStepMax, stepNs);

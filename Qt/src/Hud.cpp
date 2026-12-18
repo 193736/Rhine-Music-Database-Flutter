@@ -131,6 +131,7 @@ void Hud::scheduleUpdate() {
         } else {
             QQuickPaintedItem::update(pending.toAlignedRect());
         }
+        RhineRender::hudPaintStats().updateRequests.fetch_add(1, std::memory_order_relaxed);
         requestWindowFrame();
         return;
     }
@@ -140,6 +141,7 @@ void Hud::scheduleUpdate() {
     m_staticDirty = true;
 #endif
     update();
+    RhineRender::hudPaintStats().updateRequests.fetch_add(1, std::memory_order_relaxed);
     requestWindowFrame();
 }
 
@@ -223,6 +225,7 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 /** 独立保存静态与动态 HUD 像素，重画并上传发生变化的区域。 */
 QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData) {
+    RhineRender::hudPaintStats().paintNodeCalls.fetch_add(1, std::memory_order_relaxed);
 #if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     // Diagnostic A/B keeps input and HUD command generation active while removing rasterization and upload.
     static const bool skipPaint = qEnvironmentVariableIntValue("RHINE_HUD_SKIP_PAINT") == 1;
@@ -302,6 +305,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             stats.dynamicPaints.fetch_add(1, std::memory_order_relaxed);
             stats.dynamicDirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
                                                std::memory_order_relaxed);
+        }
+        if (region == QRect(QPoint(0, 0), pixels)) {
+            stats.fullCanvasPaints.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            stats.partialPaints.fetch_add(1, std::memory_order_relaxed);
         }
         auto texture = static_cast<RhineRender::HudUploadTexture *>(target->texture());
         texture->paintRegion(pixels, region, [&](QPainter &painter) {
@@ -422,6 +430,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         stats.dynamicPaints.fetch_add(1, std::memory_order_relaxed);
         stats.dynamicDirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
                                            std::memory_order_relaxed);
+        if (region == QRect(QPoint(0, 0), pixels)) {
+            stats.fullCanvasPaints.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            stats.partialPaints.fetch_add(1, std::memory_order_relaxed);
+        }
         texture->paintRegion(pixels, region, [&](QPainter &painter) {
             painter.scale(double(pixels.width()) / logical.width(),
                           double(pixels.height()) / logical.height());
