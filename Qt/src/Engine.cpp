@@ -346,6 +346,12 @@ constexpr double WHEEL_SMOOTHING = 0.5;
 // 尾段直接送出，避免浮点衰减无限拖延最后一次画面更新。
 constexpr double WHEEL_DISTANCE_TAIL = 6;
 // 只有低于实际显示精度的浮点尾差才可视为收束，时间和诊断计数不参与画面失效。
+// RMD_V5_MODE=rows
+#if defined(Q_OS_ANDROID)
+constexpr bool useFastSceneCompare = false;
+#else
+constexpr bool useFastSceneCompare = false;
+#endif
 bool equivalent(const QJsonValue &a, const QJsonValue &b) {
     if (a.type() != b.type()) {
         return false;
@@ -354,6 +360,16 @@ bool equivalent(const QJsonValue &a, const QJsonValue &b) {
         return qAbs(a.toDouble() - b.toDouble()) <= 0.00001;
     }
     if (a.isArray()) {
+        if constexpr (useFastSceneCompare) {
+            const auto left = a.toArray();
+            const auto right = b.toArray();
+            if (left.size() != right.size()) return false;
+            if (left == right) return true;
+            for (qsizetype i = 0; i < left.size(); ++i) {
+                if (!equivalent(left.at(i), right.at(i))) return false;
+            }
+            return true;
+        }
         auto x = a.toArray();
         auto y = b.toArray();
         if (x.size() != y.size()) {
@@ -367,6 +383,18 @@ bool equivalent(const QJsonValue &a, const QJsonValue &b) {
         return true;
     }
     if (a.isObject()) {
+        if constexpr (useFastSceneCompare) {
+            const auto left = a.toObject();
+            const auto right = b.toObject();
+            if (left.size() != right.size()) return false;
+            if (left == right) return true;
+            for (auto it = left.constBegin(); it != left.constEnd(); ++it) {
+                const auto other = right.constFind(it.key());
+                if (other == right.constEnd() || !equivalent(it.value(), other.value()))
+                    return false;
+            }
+            return true;
+        }
         auto x = a.toObject();
         auto y = b.toObject();
         if (x.keys() != y.keys()) {
@@ -2596,6 +2624,7 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
 
 void Engine::step(double time) {
     RMD_V4_SCOPE(v4Step, Step);
+    RMD_V4_SCOPE(v5Setup, StepSetup);
     RMD_HUD_SCOPE(rmdStep, "step");
     if (!ready()) {
         return;
@@ -2681,9 +2710,11 @@ void Engine::step(double time) {
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
 #endif
+    RMD_V4_FINISH(v5Setup);
     RMD_V4_SCOPE(v4App, AppStep);
     const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     RMD_V4_FINISH(v4App);
+    RMD_V4_SCOPE(v5Scene, SceneState);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2801,6 +2832,7 @@ void Engine::step(double time) {
         m_frame["temporalReset"] = true;
         m_temporalResetPending = false;
     }
+    RMD_V4_SCOPE(v5Compare, SceneCompare);
     bool stable =
         equivalent(signature, m_sceneSignature) && m_previousBuffers.size() == scene.drawBuffers.size();
     for (auto it = scene.drawBuffers.begin(); stable && it != scene.drawBuffers.end(); ++it) {
@@ -2816,6 +2848,7 @@ void Engine::step(double time) {
     }
     m_sceneSignature = signature;
     m_previousBuffers = scene.drawBuffers;
+    RMD_V4_FINISH(v5Compare);
     if (m_stableFrames >= 4 && !scene.changed() && m_frame.value("mode") != "boot" &&
         !m_frame.value("pendingAnimations").toBool()) {
         m_sceneSleeping = true;
@@ -2932,6 +2965,8 @@ void Engine::step(double time) {
         entry.admitted = m_admission.isAdmitted(it.key());
         m_musicTextureSnapshot.insert(it.key(), entry);
     }
+    RMD_V4_FINISH(v5Scene);
+    RMD_V4_SCOPE(v5Diff, HudDiff);
     auto commands = object["commands"].toArray();
     bool hudChanged = true;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
@@ -3028,6 +3063,7 @@ void Engine::step(double time) {
         m_hudStaticDirtyFull = true;
 #endif
     }
+    RMD_V4_FINISH(v5Diff);
     if (hudChanged) {
         m_commands = commands;
         ++m_hudUpdates;
@@ -3066,6 +3102,7 @@ void Engine::step(double time) {
             app->hud.playStartupSound();
         }
     }
+    RMD_V4_SCOPE(v5State, StateExport);
     auto state = object["state"].toObject().toVariantMap();
     if (state != m_state) {
         m_state = state;
@@ -3076,11 +3113,14 @@ void Engine::step(double time) {
         }
         emit stateChanged();
     }
+    RMD_V4_FINISH(v5State);
+    RMD_V4_SCOPE(v5Hits, HitExport);
     auto hits = object["hits"].toArray().toVariantList();
     if (hits != m_hits) {
         m_hits = hits;
         emit hitsChanged();
     }
+    RMD_V4_FINISH(v5Hits);
     if (scene.isProfiling()) {
         scene.timings.engineMs = frameTimer.nsecsElapsed() / 1000000.;
     }

@@ -69,6 +69,9 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
     }
 
     for (const auto &value : items) {
+#ifdef Q_OS_ANDROID
+        const auto rowStart = c.commands.size();
+#endif
         const auto item = value.toObject();
         const auto id = item["id"].toString();
         const QRectF avatar{20, y, 30, 30};
@@ -162,6 +165,17 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
 
         const auto rowBottom = afterMeta + 6;
         c.fill({20, rowBottom, 353, .6}, c.line);
+#ifdef Q_OS_ANDROID
+        // Only annotate complete rows. Keep drawing and hit-testing coordinates intact.
+        constexpr bool useCommentTiles = true;
+        const auto count = c.commands.size() - rowStart;
+        if (useCommentTiles && y >= 158.0 && rowBottom + 1 <= c.contentBottom &&
+            count >= 3 && count <= 96) {
+            auto first = c.commands.at(rowStart).toArray();
+            first.append(QJsonObject{{"rmdCommentCount", int(count)}, {"rowY", y}});
+            c.commands.replace(rowStart, first);
+        }
+#endif
         y = rowBottom + 12;
     }
 

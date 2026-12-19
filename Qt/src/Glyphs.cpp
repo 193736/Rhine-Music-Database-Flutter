@@ -19,6 +19,7 @@
 #include <QRegularExpression>
 #include <cmath>
 #include <mutex>
+#include <utility>
 #include "render/HudPaintStats.h"
 #if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
 #include <QDataStream>
@@ -721,6 +722,119 @@ void Glyphs::art(QPainter &c, QString key, double x, double y, double size, int 
 void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image) {
     renderCommands(c, commands, std::move(image), false);
 }
+#ifdef Q_OS_ANDROID
+// Called under the existing recursive Glyphs lock. Only plain source-over commands
+// can be combined into a transparent image without capturing the old background.
+bool Glyphs::drawCommentTile(QPainter &p, const QJsonArray &commands, qsizetype start,
+                             int count, double top, const std::function<QImage(QString)> &lookup) {
+    RMD_V4_SCOPE(v5Lookup, RowLookup);
+    const auto tx = p.deviceTransform();
+    auto *device = dynamic_cast<QImage *>(p.device());
+    if (!device || p.paintEngine()->type() != QPaintEngine::Raster ||
+        (device->format() != QImage::Format_ARGB32_Premultiplied &&
+         device->format() != QImage::Format_RGBA8888_Premultiplied) ||
+        p.opacity() != 1.0 || p.compositionMode() != QPainter::CompositionMode_SourceOver ||
+        tx.type() > QTransform::TxScale || tx.m11() <= 0 || tx.m22() <= 0 ||
+        count < 3 || count > 96 || count > commands.size() - start ||
+        !std::isfinite(top) || !lookup) return false;
+
+    const QPointF pos = tx.map(QPointF(0, top));
+    if (!(std::abs(pos.x()) < 1e6 && std::abs(pos.y()) < 1e6)) return false;
+    // Snap only the vertical row origin, at most half a physical pixel.
+    const QPoint origin(int(std::floor(pos.x())), qRound(pos.y()));
+    const QTransform shape(tx.m11(), 0, 0, tx.m22(), pos.x() - origin.x(), 0);
+    QJsonArray local;
+    QImage avatar;
+    QByteArray key;
+    QDataStream stream(&key, QIODevice::WriteOnly);
+    stream << shape << quint32(p.renderHints()) << int(device->format()) << double(m_textScale);
+    for (int i = 0; i < count; ++i) {
+        auto cmd = commands.at(start + i).toArray();
+        if (!i) cmd.removeLast();
+        if (cmd.size() < 6) return false;
+        const auto type = cmd.at(0).toString();
+        if (type == "image") {
+            if (!avatar.isNull()) return false;
+            avatar = lookup(cmd.at(1).toString());
+            if (avatar.isNull()) return false;
+            stream << qint64(avatar.cacheKey());
+        } else if (type == "text") {
+            if (cmd.size() != 8 || cmd.at(1).toString().size() > 512) return false;
+        } else if (type != "fill") {
+            return false;
+        }
+        const double relative = cmd.at(3).toDouble() - top;
+        if (!std::isfinite(relative) || std::abs(relative) > 4096) return false;
+        cmd.replace(3, std::round(relative * 4096.0) / 4096.0);
+        local.append(cmd);
+    }
+    stream << local;
+    if (stream.status() != QDataStream::Ok || key.size() > 32768) return false;
+    auto *entry = commentTiles.object(key);
+    RMD_V4_FINISH(v5Lookup);
+    const bool reused = entry != nullptr;
+    if (!entry) {
+        // First appearance uses the regular path. Avoid allocating an image for
+        // one-off content during entry, before avatars and replies settle.
+        if (!commentCandidates.contains(key)) {
+            commentCandidates.insert(key, new bool(true), int(key.size()) + 64);
+            return false;
+        }
+        RMD_V4_SCOPE(v5Build, RowBuild);
+        QRect bounds;
+        for (const auto &v : std::as_const(local)) {
+            const auto cmd = v.toArray();
+            if (cmd.at(0).toString() == "text") {
+                const auto ink = rasterCommandBounds(cmd, shape);
+                if (ink.isEmpty()) return false;
+                bounds = bounds.united(ink);
+            } else {
+                const QRectF rect(cmd.at(2).toDouble(), cmd.at(3).toDouble(),
+                                  cmd.at(4).toDouble(), cmd.at(5).toDouble());
+                bounds = bounds.united(shape.mapRect(rect).toAlignedRect().adjusted(-2,-2,2,2));
+            }
+        }
+        if (bounds.isEmpty() || bounds.width() > 4096 || bounds.height() > 2048 ||
+            qint64(bounds.width()) * bounds.height() > 512 * 1024) return false;
+        auto tile = std::make_unique<CommentTile>();
+        tile->offset = bounds.topLeft();
+        tile->pixels = QImage(bounds.size(), device->format());
+        if (tile->pixels.isNull()) return false;
+        tile->pixels.setColorSpace(device->colorSpace());
+        tile->pixels.fill(Qt::transparent);
+        QPainter painter(&tile->pixels);
+        if (!painter.isActive()) return false;
+        painter.setRenderHints(p.renderHints());
+        painter.setWorldTransform(QTransform(shape.m11(), 0, 0, shape.m22(),
+                                              shape.dx() - bounds.x(), -bounds.y()));
+        renderCommands(painter, local, [&avatar](QString) { return avatar; }, true);
+        painter.end();
+        const int cost = int(tile->pixels.sizeInBytes() + key.size() + 128);
+        if (!commentTiles.insert(key, tile.release(), cost)) return false;
+        commentCandidates.remove(key);
+        entry = commentTiles.object(key);
+        if (!entry) return false;
+    }
+#if defined(RHINE_ANDROID_DIAG)
+    RhineRender::HudV4Scope v5Blit(reused ? RhineRender::HudV4Stage::RowHit
+                                         : RhineRender::HudV4Stage::RowBlit);
+#else
+    Q_UNUSED(reused);
+#endif
+    p.save();
+    p.setWorldTransform(QTransform());
+    bool ok = false;
+    const auto inverse = p.deviceTransform().inverted(&ok);
+    if (ok) {
+        p.setWorldTransform(inverse);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(origin + entry->offset, entry->pixels);
+    }
+    p.restore();
+    return ok;
+}
+#endif
+
 void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
                             bool cacheText) {
     RMD_HUD_SCOPE(rmdTimer, "glyphLock");
@@ -808,8 +922,23 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
         }
     } v4Batch{depth, depth++ == 0 && (++batch % 8 == 0)};
 #endif
-    for (const auto &v : commands) {
-        const auto a = v.toArray();
+    for (qsizetype index = 0; index < commands.size(); ++index) {
+        auto cmdAtIndex = commands.at(index).toArray();
+        const auto &a = cmdAtIndex;
+#ifdef Q_OS_ANDROID
+        if (!a.isEmpty() && a.last().isObject()) {
+            const auto marker = a.last().toObject();
+            const int count = marker.value("rmdCommentCount").toInt();
+            if (count > 0) {
+                if (cacheText && drawCommentTile(c, commands, index, count,
+                                                 marker.value("rowY").toDouble(), image)) {
+                    index += count - 1;
+                    continue;
+                }
+                cmdAtIndex.removeLast();
+            }
+        }
+#endif
         auto op = a[0].toString();
         auto n = [&](int i) { return a[i].toDouble(); };
         if (opTiming) {
@@ -819,7 +948,9 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
         using RhineRender::HudV4Op;
         const auto category = [&] {
             if (op == "text" || op == "rolling-text" || op == "blur-text") return HudV4Op::Text;
-            if (op == "image" || op == "rounded-image") return HudV4Op::Image;
+            if (op == "rounded-image") return HudV4Op::Rounded;
+            if (op == "image" && n(4) == 30 && n(5) == 30) return HudV4Op::Avatar;
+            if (op == "image") return HudV4Op::Image;
             if (op == "clip") return HudV4Op::Clip;
             if (op == "fill" || op == "gradient" || op == "frosted-panel") return HudV4Op::Fill;
             return HudV4Op::Other;
@@ -830,6 +961,15 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             ~V4Operation() { if (bin) bin->add(timer.nsecsElapsed()); }
         } v4Operation{v4Batch.sampled ? &v4Batch.bins[int(category())] : nullptr, {}};
         if (v4Operation.bin) v4Operation.timer.start();
+#endif
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+        QElapsedTimer imageStage;
+        const auto imageMark = [&](HudV4Op stage) {
+            if (v4Batch.sampled) {
+                v4Batch.bins[int(stage)].add(imageStage.nsecsElapsed());
+                imageStage.start();
+            }
+        };
 #endif
         if (op == "save") {
             c.save();
@@ -1078,9 +1218,22 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 ++culled;
                 continue;
             }
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            if (v4Batch.sampled) imageStage.start();
+#endif
             auto img = image(a[1].toString());
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            imageMark(HudV4Op::ImageLookup);
+#endif
             if (!img.isNull()) {
-                c.drawImage(rect, scaledImageForDraw(img, rect, c.deviceTransform()));
+                const auto prepared = scaledImageForDraw(img, rect, c.deviceTransform());
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+                imageMark(HudV4Op::ImageScale);
+#endif
+                c.drawImage(rect, prepared);
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+                imageMark(HudV4Op::ImageDraw);
+#endif
             }
         } else if (op == "rounded-image") {
             const QRectF rect(n(2), n(3), n(4), n(5));
@@ -1089,11 +1242,20 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 ++culled;
                 continue;
             }
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            if (v4Batch.sampled) imageStage.start();
+#endif
             const auto img = image(a[1].toString());
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            imageMark(HudV4Op::ImageLookup);
+#endif
             if (img.isNull()) {
                 continue;
             }
             const auto drawImg = scaledImageForDraw(img, rect, c.deviceTransform());
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            imageMark(HudV4Op::ImageScale);
+#endif
             QPainterPath shape;
             shape.addRoundedRect(rect, radius, radius);
             c.save();
@@ -1107,6 +1269,9 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.setClipPath(shape);
             c.drawImage(rect, drawImg);
             c.restore();
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            imageMark(HudV4Op::ImageDraw);
+#endif
         }
         if (opTiming) {
             opMs[op] += double(opClock.nsecsElapsed()) / 1e6;
@@ -1440,6 +1605,8 @@ void Glyphs::clearRasterCache() {
     QMutexLocker lock(&mutex);
 #ifdef Q_OS_ANDROID
     scrollText.clear();
+    commentTiles.clear();
+    commentCandidates.clear();
 #endif
     rasterText.clear();
     rasterCandidates.clear();
@@ -1452,6 +1619,7 @@ int Glyphs::rasterCacheBytes() {
     int bytes = rasterText.totalCost() + int(rasterScratch.sizeInBytes());
 #ifdef Q_OS_ANDROID
     bytes += scrollText.totalCost();
+    bytes += int(commentTiles.totalCost() + commentCandidates.totalCost());
 #endif
     return bytes;
 }
@@ -1514,4 +1682,8 @@ void Glyphs::clearBlurCache() {
     QMutexLocker lock(&mutex);
     blurredTexts.clear();
     scaledImages.clear();
+#ifdef Q_OS_ANDROID
+    commentTiles.clear();
+    commentCandidates.clear();
+#endif
 }

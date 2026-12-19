@@ -104,6 +104,14 @@ class Glyphs : public QObject {
     };
 #ifdef Q_OS_ANDROID
     QCache<QByteArray, RasterText> scrollText{16 * 1024 * 1024};
+    struct CommentTile {
+        QImage pixels;
+        QPoint offset;
+    };
+    QCache<QByteArray, CommentTile> commentTiles{8 * 1024 * 1024};
+    QCache<QByteArray, bool> commentCandidates{128 * 1024};
+    bool drawCommentTile(QPainter &p, const QJsonArray &commands, qsizetype start,
+                         int count, double top, const std::function<QImage(QString)> &lookup);
     QCache<QByteArray, RasterText> rasterText{16 * 1024 * 1024};
 #else
     QCache<QByteArray, RasterText> rasterText{32 * 1024 * 1024};

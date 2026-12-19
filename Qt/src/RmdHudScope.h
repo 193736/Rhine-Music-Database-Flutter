@@ -21,9 +21,11 @@ struct HudV4Bin {
 };
 
 enum class HudV4Stage {
-    Step, AppStep, Scene, Commands, Layout, Publish, Paint, UploadEnqueue, Count
+    Step, AppStep, Scene, Commands, Layout, Publish, Paint, UploadEnqueue,
+    StepSetup, SceneCompare, SceneState, HudDiff, StateExport, HitExport,
+    RowBuild, RowHit, RowBlit, RowLookup, Count
 };
-enum class HudV4Op { Text, Image, Clip, Fill, Other, Count };
+enum class HudV4Op { Text, Image, Clip, Fill, Other, Avatar, Rounded, ImageLookup, ImageScale, ImageDraw, Count };
 
 struct HudV4Window {
     QMutex mutex;
@@ -70,8 +72,11 @@ inline void emitHudV4Sample() {
               qlonglong(bin.over4), qlonglong(bin.over8), qlonglong(bin.over16));
     };
     const char *const stageNames[] = {"step", "appStep", "sceneSample", "hudCommands",
-                                    "hudLayout", "hudPublish", "paintRegion", "uploadEnqueue"};
-    const char *const opNames[] = {"opText", "opImage", "opClip", "opFill", "opOther"};
+                                    "hudLayout", "hudPublish", "paintRegion", "uploadEnqueue",
+                                    "stepSetup", "sceneCompare", "sceneState", "hudDiff",
+                                    "stateExport", "hitExport", "rowBuild", "rowHit",
+                                    "rowFirstBlit", "rowLookup"};
+    const char *const opNames[] = {"opText", "opImage", "opClip", "opFill", "opOther", "opAvatar30", "opRounded", "imageLookup", "imageScale", "imageDraw"};
     for (std::size_t i = 0; i < stages.size(); ++i) emitBin(stageNames[i], stages[i]);
     for (std::size_t i = 0; i < ops.size(); ++i) emitBin(opNames[i], ops[i]);
 }
