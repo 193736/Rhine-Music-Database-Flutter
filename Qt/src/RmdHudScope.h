@@ -25,7 +25,8 @@ enum class HudV4Stage {
     StepSetup, SceneCompare, SceneState, HudDiff, StateExport, HitExport,
     RowBuild, RowHit, RowBlit, RowLookup,
     HitRaw, HitConvert, HitCompare, HitModel, HitNotify,
-    DiscoverModel, DiscoverArtwork, DiscoverLayout, DiscoverPaint, Count
+    DiscoverModel, DiscoverArtwork, DiscoverLayout, DiscoverPaint,
+    DiscoverTileLookup, DiscoverTileBuild, DiscoverTileBlit, Count
 };
 enum class HudV4Op { Text, Image, Clip, Fill, Other, Avatar, Rounded, ImageLookup, ImageScale, ImageDraw, Count };
 
@@ -79,7 +80,8 @@ inline void emitHudV4Sample() {
                                     "stateExport", "hitExport", "rowBuild", "rowHit",
                                     "rowFirstBlit", "rowLookup",
                                     "hitRaw", "hitConvert", "hitCompare", "hitModel", "hitNotify",
-                                    "discoverModel", "discoverArtwork", "discoverLayout", "discoverPaint"};
+                                    "discoverModel", "discoverArtwork", "discoverLayout", "discoverPaint",
+                                    "discoverTileLookup", "discoverTileBuild", "discoverTileBlit"};
     const char *const opNames[] = {"opText", "opImage", "opClip", "opFill", "opOther", "opAvatar30", "opRounded", "imageLookup", "imageScale", "imageDraw"};
     for (std::size_t i = 0; i < stages.size(); ++i) emitBin(stageNames[i], stages[i]);
     for (std::size_t i = 0; i < ops.size(); ++i) emitBin(opNames[i], ops[i]);

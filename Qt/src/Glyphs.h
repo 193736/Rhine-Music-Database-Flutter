@@ -109,6 +109,10 @@ class Glyphs : public QObject {
         QPoint offset;
     };
     QCache<QByteArray, CommentTile> commentTiles{8 * 1024 * 1024};
+    QCache<QByteArray, CommentTile> discoverTiles{12 * 1024 * 1024};
+    QCache<QByteArray, bool> discoverTileCandidates{128 * 1024};
+    bool drawDiscoverTile(QPainter &p, const QJsonArray &commands, qsizetype start,
+                          const QJsonObject &marker, const std::function<QImage(QString)> &lookup);
     QCache<QByteArray, bool> commentCandidates{128 * 1024};
     bool drawCommentTile(QPainter &p, const QJsonArray &commands, qsizetype start,
                          int count, double top, const std::function<QImage(QString)> &lookup);

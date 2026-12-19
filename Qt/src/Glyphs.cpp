@@ -723,6 +723,115 @@ void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QIm
     renderCommands(c, commands, std::move(image), false);
 }
 #ifdef Q_OS_ANDROID
+// Cache the card artwork and labels in device pixels. The play control stays live.
+bool Glyphs::drawDiscoverTile(QPainter &p, const QJsonArray &commands, qsizetype start,
+                              const QJsonObject &marker, const std::function<QImage(QString)> &lookup) {
+    RMD_V4_SCOPE(v8Lookup, DiscoverTileLookup);
+    const int count = marker.value("rmdDiscoverCard").toInt();
+    const QRectF card(marker.value("x").toDouble(), marker.value("y").toDouble(),
+                      marker.value("w").toDouble(), marker.value("h").toDouble());
+    const auto tx = p.deviceTransform();
+    auto *device = dynamic_cast<QImage *>(p.device());
+    if (!device || p.paintEngine()->type() != QPaintEngine::Raster || !lookup ||
+        (device->format() != QImage::Format_ARGB32_Premultiplied &&
+         device->format() != QImage::Format_RGBA8888_Premultiplied) ||
+        p.opacity() != 1. || p.compositionMode() != QPainter::CompositionMode_SourceOver ||
+        tx.type() > QTransform::TxScale || tx.m11() <= 0. || tx.m22() <= 0. ||
+        count < 4 || count > 48 || count > commands.size() - start || card.isEmpty())
+        return false;
+
+    const auto pos = tx.map(card.topLeft());
+    if (!(std::abs(pos.x()) < 1e6 && std::abs(pos.y()) < 1e6) ||
+        !(tx.m11() * card.width() <= 1600 && tx.m22() * card.height() <= 1600)) return false;
+    const QPoint origin(int(std::floor(pos.x())), qRound(pos.y()));
+    const QTransform shape(tx.m11(), 0, 0, tx.m22(), pos.x() - origin.x(), 0.);
+    const QRect bounds = shape.mapRect(QRectF(QPointF(), card.size())).toAlignedRect().adjusted(-4,-4,4,4);
+    if (bounds.isEmpty() || qint64(bounds.width()) * bounds.height() > 640 * 1024) return false;
+    QJsonArray local;
+    QImage cover;
+    int depth = 0;
+    for (int i = 0; i < count; ++i) {
+        auto cmd = commands.at(start + i).toArray();
+        if (i == 0) cmd.removeLast();
+        if (cmd.isEmpty()) return false;
+        const auto op = cmd.at(0).toString();
+        if (op == "save" || op == "restore") {
+            depth += op == "save" ? 1 : -1;
+            if (depth < 0) return false;
+        } else {
+            const bool clip = op == "clip";
+            if (clip) {
+                if (!depth || cmd.size() != 5) return false;
+            } else if (op == "image") {
+                if (cmd.size() != 6 || !cover.isNull()) return false;
+                cover = lookup(cmd.at(1).toString());
+                if (cover.isNull()) return false;
+            } else if (op == "text") {
+                if (cmd.size() != 8 || cmd.at(1).toString().size() > 512) return false;
+            } else if (op != "fill" || cmd.size() != 6) {
+                return false;
+            }
+            const int x = clip ? 1 : 2;
+            const int y = x + 1;
+            cmd.replace(x, std::round((cmd.at(x).toDouble() - card.x()) * 4096.) / 4096.);
+            cmd.replace(y, std::round((cmd.at(y).toDouble() - card.y()) * 4096.) / 4096.);
+        }
+        local.append(cmd);
+    }
+    if (depth || cover.isNull()) return false;
+    QByteArray key;
+    QDataStream stream(&key, QIODevice::WriteOnly);
+    stream << shape << bounds.size() << quint32(p.renderHints()) << int(device->format())
+           << qint64(cover.cacheKey()) << local;
+    if (stream.status() != QDataStream::Ok || key.size() > 32768) return false;
+    auto *entry = discoverTiles.object(key);
+    RMD_V4_FINISH(v8Lookup);
+    if (!entry || entry->pixels.colorSpace() != device->colorSpace()) {
+        // Admit a card on its second observation, limiting work on cold entry.
+        if (!discoverTileCandidates.contains(key)) {
+            discoverTileCandidates.insert(key, new bool(true), int(key.size()) + 64);
+            return false;
+        }
+        RMD_V4_SCOPE(v8Build, DiscoverTileBuild);
+        // The fallback may draw outside the card. Cache only when its text fits.
+        for (const auto &v : std::as_const(local)) {
+            const auto cmd = v.toArray();
+            if (cmd.at(0).toString() == "text" && !bounds.contains(rasterCommandBounds(cmd, shape)))
+                return false;
+        }
+        auto tile = std::make_unique<CommentTile>();
+        tile->offset = bounds.topLeft();
+        tile->pixels = QImage(bounds.size(), device->format());
+        if (tile->pixels.isNull()) return false;
+        tile->pixels.setColorSpace(device->colorSpace());
+        tile->pixels.fill(Qt::transparent);
+        QPainter painter(&tile->pixels);
+        if (!painter.isActive()) return false;
+        painter.setRenderHints(p.renderHints());
+        painter.setWorldTransform(QTransform(shape.m11(), 0, 0, shape.m22(),
+                                              shape.dx() - bounds.x(), -bounds.y()));
+        renderCommands(painter, local, [&cover](QString) { return cover; }, true);
+        painter.end();
+        const int cost = int(tile->pixels.sizeInBytes() + key.size() + 128);
+        if (!discoverTiles.insert(key, tile.release(), cost)) return false;
+        discoverTileCandidates.remove(key);
+        entry = discoverTiles.object(key);
+        if (!entry) return false;
+    }
+    RMD_V4_SCOPE(v8Blit, DiscoverTileBlit);
+    p.save();
+    p.setWorldTransform(QTransform());
+    bool invertible = false;
+    const auto inverse = p.deviceTransform().inverted(&invertible);
+    if (invertible) {
+        p.setWorldTransform(inverse);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(origin + entry->offset, entry->pixels);
+    }
+    p.restore();
+    return invertible;
+}
+
 // Called under the existing recursive Glyphs lock. Only plain source-over commands
 // can be combined into a transparent image without capturing the old background.
 bool Glyphs::drawCommentTile(QPainter &p, const QJsonArray &commands, qsizetype start,
@@ -928,6 +1037,14 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
 #ifdef Q_OS_ANDROID
         if (!a.isEmpty() && a.last().isObject()) {
             const auto marker = a.last().toObject();
+            const int cardCount = marker.value("rmdDiscoverCard").toInt();
+            if (cardCount > 0) {
+                if (drawDiscoverTile(c, commands, index, marker, image)) {
+                    index += cardCount - 1;
+                    continue;
+                }
+                cmdAtIndex.removeLast();
+            }
             const int count = marker.value("rmdCommentCount").toInt();
             if (count > 0) {
                 if (cacheText && drawCommentTile(c, commands, index, count,
@@ -1607,6 +1724,8 @@ void Glyphs::clearRasterCache() {
     scrollText.clear();
     commentTiles.clear();
     commentCandidates.clear();
+    discoverTiles.clear();
+    discoverTileCandidates.clear();
 #endif
     rasterText.clear();
     rasterCandidates.clear();
@@ -1619,7 +1738,8 @@ int Glyphs::rasterCacheBytes() {
     int bytes = rasterText.totalCost() + int(rasterScratch.sizeInBytes());
 #ifdef Q_OS_ANDROID
     bytes += scrollText.totalCost();
-    bytes += int(commentTiles.totalCost() + commentCandidates.totalCost());
+    bytes += int(commentTiles.totalCost() + commentCandidates.totalCost() +
+                 discoverTiles.totalCost() + discoverTileCandidates.totalCost());
 #endif
     return bytes;
 }
@@ -1685,5 +1805,7 @@ void Glyphs::clearBlurCache() {
 #ifdef Q_OS_ANDROID
     commentTiles.clear();
     commentCandidates.clear();
+    discoverTiles.clear();
+    discoverTileCandidates.clear();
 #endif
 }

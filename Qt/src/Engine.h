@@ -57,6 +57,7 @@ class Engine : public QObject {
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(QVariantList hits READ hits NOTIFY hitsChanged)
     Q_PROPERTY(QAbstractItemModel* commentHitModel READ commentHitModel CONSTANT)
+    Q_PROPERTY(bool discoverHitModelEnabled READ discoverHitModelEnabled CONSTANT)
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
   public:
@@ -82,6 +83,7 @@ class Engine : public QObject {
         return sceneLayer() == SceneLayer::Frozen;
     }
     QAbstractItemModel *commentHitModel();
+    bool discoverHitModelEnabled() const;
     QVariantList hits() const {
         return m_hits;
     }

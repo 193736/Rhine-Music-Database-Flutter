@@ -292,8 +292,9 @@ Item {
         scale: overlay.stageScale
         transformOrigin: Item.TopLeft
         Repeater {
-            model: overlay.compactLayout && rhine.state.commentsMode === true &&
-                   !rhine.state.modal && rhine.commentHitModel
+            model: overlay.compactLayout && rhine.commentHitModel &&
+                   ((rhine.state.commentsMode === true && !rhine.state.modal) ||
+                    (rhine.discoverHitModelEnabled && rhine.state.modal === "discover"))
                    ? rhine.commentHitModel : rhine.hits
             delegate: Item {
                 id: hitItem

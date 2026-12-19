@@ -348,6 +348,12 @@ constexpr double WHEEL_DISTANCE_TAIL = 6;
 // 只有低于实际显示精度的浮点尾差才可视为收束，时间和诊断计数不参与画面失效。
 // RMD_V5_MODE=rows
 // RMD_V6_MODE=hits
+// RMD_V8_MODE=both
+#ifdef Q_OS_ANDROID
+constexpr bool useDiscoverHitModel = true;
+#else
+constexpr bool useDiscoverHitModel = false;
+#endif
 #ifdef Q_OS_ANDROID
 constexpr bool useCommentHitModel = true;
 #else
@@ -2655,6 +2661,10 @@ void CommentHitModel::updateHits(const QVariantList &next) {
     }
 }
 
+bool Engine::discoverHitModelEnabled() const {
+    return useDiscoverHitModel && useCommentHitModel;
+}
+
 QAbstractItemModel *Engine::commentHitModel() {
     return useCommentHitModel ? &m_commentHitModel : nullptr;
 }
@@ -3155,12 +3165,13 @@ void Engine::step(double time) {
     }
     RMD_V4_FINISH(v5State);
     RMD_V4_SCOPE(v5Hits, HitExport);
-    const bool commentHitsActive = useCommentHitModel &&
-        m_state.value("compactLayout").toBool() && m_state.value("commentsMode").toBool() &&
-        m_state.value("modal").toString().isEmpty();
+    const auto hitModal = m_state.value("modal").toString();
+    const bool compactHits = useCommentHitModel && m_state.value("compactLayout").toBool() &&
+        ((m_state.value("commentsMode").toBool() && hitModal.isEmpty()) ||
+         (useDiscoverHitModel && hitModal == QStringLiteral("discover")));
     RMD_V4_SCOPE(v6Raw, HitRaw);
     const auto hitArray = object["hits"].toArray();
-    const bool unchanged = commentHitsActive && m_commentHitsActive && hitArray == m_commentHitJson;
+    const bool unchanged = compactHits && m_commentHitsActive && hitArray == m_commentHitJson;
     RMD_V4_FINISH(v6Raw);
     if (!unchanged) {
         RMD_V4_SCOPE(v6Convert, HitConvert);
@@ -3170,10 +3181,10 @@ void Engine::step(double time) {
         const bool changed = hits != m_hits;
         RMD_V4_FINISH(v6Compare);
         if (changed) m_hits = hits;
-        if (commentHitsActive && (changed || !m_commentHitsActive)) {
+        if (compactHits && (changed || !m_commentHitsActive)) {
             RMD_V4_SCOPE(v6Model, HitModel);
             m_commentHitModel.updateHits(m_hits);
-        } else if (!commentHitsActive && m_commentHitsActive) {
+        } else if (!compactHits && m_commentHitsActive) {
             RMD_V4_SCOPE(v6Model, HitModel);
             m_commentHitModel.updateHits({});
         }
@@ -3181,10 +3192,10 @@ void Engine::step(double time) {
             RMD_V4_SCOPE(v6Notify, HitNotify);
             emit hitsChanged();
         }
-        if (commentHitsActive) m_commentHitJson = hitArray;
+        if (compactHits) m_commentHitJson = hitArray;
         else if (m_commentHitsActive) m_commentHitJson = {};
     }
-    m_commentHitsActive = commentHitsActive;
+    m_commentHitsActive = compactHits;
     RMD_V4_FINISH(v5Hits);
     if (scene.isProfiling()) {
         scene.timings.engineMs = frameTimer.nsecsElapsed() / 1000000.;

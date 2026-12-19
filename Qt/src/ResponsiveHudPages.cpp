@@ -918,6 +918,11 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
             if (card.right() < railViewport.left() || card.left() > railViewport.right()) {
                 continue;
             }
+#ifdef Q_OS_ANDROID
+            // Preserve the original commands for fallback, dirty regions and image retention.
+            constexpr bool cacheDiscoverCards = true;
+            const auto cardStart = c.commands.size();
+#endif
             c.fill(card, panel);
             c.border(card, line);
             drawCover(entry, {card.x(), card.y(), coverHeight, coverHeight});
@@ -931,6 +936,19 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                 c.text(entry.artist, card.x() + 12, card.y() + coverHeight + (section.featured ? 55 : 53), 9,
                        textWidth, "regular", muted);
             }
+#ifdef Q_OS_ANDROID
+            const auto cardCount = c.commands.size() - cardStart;
+            // Page content begins at design y=158. Clip-edge cards use the original path.
+            if (cacheDiscoverCards && card.left() >= railViewport.left() &&
+                card.right() <= railViewport.right() && card.top() >= 158.0 &&
+                card.bottom() <= c.contentBottom && !entry.image.isEmpty() &&
+                cardCount >= 4 && cardCount <= 48) {
+                auto first = c.commands.at(cardStart).toArray();
+                first.append(QJsonObject{{"rmdDiscoverCard", int(cardCount)}, {"x", card.x()},
+                                        {"y", card.y()}, {"w", card.width()}, {"h", card.height()}});
+                c.commands.replace(cardStart, first);
+            }
+#endif
             const auto itemAction = "discover:item:" + entry.section + ":" + QString::number(entry.index);
             visibleHit(card, railViewport, itemAction, "打开 " + entry.title);
             if (entry.kind == "playlist" || entry.kind == "album") {
