@@ -1,6 +1,7 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
 #include <optional>
+#include "Glyphs.h"
 #include "Hud.h"
 #include "Engine.h"
 #include "render/HotPathProbe.h"
@@ -14,6 +15,63 @@
 #include <QSGSimpleTextureNode>
 #include <QSGTransformNode>
 #include <QtMath>
+#endif
+#ifdef Q_OS_ANDROID
+namespace {
+struct V9Card final : QSGSimpleTextureNode {
+    qint64 key = 0;
+    bool used = false;
+};
+struct V9Rail final : QSGTransformNode {
+    int row = -1, uploads = 0, hits = 0, frames = 0;
+    bool submit(QQuickWindow *win, QSizeF logical, QSize grid,
+                const QImage &image, QRect src, QRect dst) {
+        if (row != -1 && row != dst.y()) return false;
+        V9Card *card = nullptr;
+        for (auto n = firstChild(); n; n = n->nextSibling()) {
+            auto c = static_cast<V9Card *>(n);
+            if (!c->used && c->key == image.cacheKey()) { card = c; break; }
+        }
+        if (!card) {
+            if (uploaded || childCount() >= 8) return false;
+            auto texture = win->createTextureFromImage(image);
+            if (!texture) return false;
+            card = new V9Card;
+            card->key = image.cacheKey();
+            card->setTexture(texture);
+            card->setOwnsTexture(true);
+            card->setFiltering(QSGTexture::Linear);
+            appendChildNode(card);
+            uploaded = true;
+            ++uploads;
+        } else ++hits;
+        card->used = true;
+        row = dst.y();
+        const double sx = logical.width()/grid.width(), sy = logical.height()/grid.height();
+        card->setSourceRect(QRectF(src));
+        card->setRect(dst.x()*sx, dst.y()*sy, dst.width()*sx, dst.height()*sy);
+        return true;
+    }
+    bool uploaded = false;
+    void finish() {
+        for (auto n = firstChild(); n;) {
+            auto next = n->nextSibling();
+            auto card = static_cast<V9Card *>(n);
+            if (!card->used) { removeChildNode(card); delete card; }
+            else card->used = false;
+            n = next;
+        }
+        uploaded = false;
+        row = -1;
+#ifdef RHINE_ANDROID_DIAG
+        if (++frames == 60) {
+            qInfo("RMD_V9 frames=60 hits=%d uploads=%d live=%d", hits, uploads, childCount());
+            hits = uploads = frames = 0;
+        }
+#endif
+    }
+};
+}
 #endif
 Hud::Hud(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setOpaquePainting(false);
@@ -379,8 +437,15 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         const QRect staticRegion =
             (m_staticDirty || bgResized) ? pixelRegion(m_pendingStatic, m_staticFullRepaint || bgResized, pixels)
                                          : QRect();
+#ifdef Q_OS_ANDROID
+        // The rail is a child of the background, below the dynamic foreground.
+        auto rail = static_cast<V9Rail *>(background->firstChild());
+        const bool restoreCards = (rail && rail->childCount() != 0) || (width() < height() && m_pendingDirty.width()*m_pendingDirty.height() > width()*height()*.70 && m_engine->state().value("modal").toString() == QStringLiteral("discover"));
+#else
+        constexpr bool restoreCards = false;
+#endif
         const QRect dynamicRegion =
-            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized, foregroundPixels)
+            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized || restoreCards, foregroundPixels)
                                           : QRect();
         if (!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) {
             // 与单层路径同一口径：一帧记一次 paints，命令条数记两段之和，
@@ -395,7 +460,26 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             layerClock.start();
 #endif
             paintLayer(background, staticRegion, m_engine->hudStaticCommands(), true, pixels);
+#ifdef Q_OS_ANDROID
+            const bool refreshRail = !dynamicRegion.isEmpty();
+            // A partial invalidation following promotion restores the complete V8 layer once.
+            if (refreshRail && width() < height() && dynamicRegion == QRect(QPoint(), foregroundPixels) &&
+                m_engine->state().value("modal").toString() == QStringLiteral("discover") &&
+                (fgResized || m_fullRepaint || m_pendingDirty.isNull() ||
+                 pixelRegion(m_pendingDirty, false, foregroundPixels) == QRect(QPoint(), foregroundPixels) ||
+                 (m_pendingDirty.width() * m_pendingDirty.height() > width()*height()*.70)) &&
+                qEnvironmentVariableIntValue("RHINE_HUD_V9_DISABLE") == 0) {
+                if (!rail) { rail = new V9Rail; background->appendChildNode(rail); }
+                Glyphs::discoverSubmit = [&](const QImage &img, QRect src, QRect dst) {
+                    return rail->submit(window(), logical, foregroundPixels, img, src, dst);
+                };
+            }
+#endif
             paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands(), false, foregroundPixels);
+#ifdef Q_OS_ANDROID
+            Glyphs::discoverSubmit = {};
+            if (refreshRail && rail) rail->finish();
+#endif
 #ifdef RHINE_ANDROID_DIAG
             static thread_local int samples = 0;
             static thread_local qint64 totalNs = 0, totalCommands = 0;
