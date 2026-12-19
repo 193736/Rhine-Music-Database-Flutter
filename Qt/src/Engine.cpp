@@ -461,6 +461,11 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
         break;
     case QEvent::MouseMove:
     case QEvent::TouchUpdate:
+        // 安卓竖屏下触摸拖动不一定合成 MouseButtonPress；不记录按下状态，
+        // tick() 的 !m_pressed 休眠门会在每次 TouchUpdate 后把定时器停掉。
+        if (event->type() == QEvent::TouchUpdate && compactLayout()) {
+            m_pressed = true;
+        }
         if (!coalescingTrackDrag()) {
             wake(windowInput);
         }
@@ -468,6 +473,9 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
     case QEvent::Wheel:
     case QEvent::KeyPress:
     case QEvent::TouchBegin:
+        if (event->type() == QEvent::TouchBegin && compactLayout()) {
+            m_pressed = true;
+        }
         wake(windowInput);
         break;
     case QEvent::TouchEnd:
@@ -1240,8 +1248,15 @@ void Engine::tick() {
     // presented 不再增长，那时测出来的"帧率"是没有负载的数字，A/B 对比没有意义。
     static const bool forceAnimate = qEnvironmentVariableIsSet("RHINE_DIAG_ANIMATE");
     const bool nowPaused = compactScenePaused();
+    // HUDv3：竖屏手指按住或刚松开时保持帧定时器。此前 compact 直接 canStopTimer=true，
+    // 且 TouchBegin 不置 m_pressed，每轮 TouchUpdate 都走 wake→timer.start(0)→tick→
+    // timer.stop，120Hz 节拍退化成触摸事件节拍（快滑 4.5s 内约 200 次 restart）。
+    // 200ms 覆盖触摸事件的正常间隔；静止后仍按原逻辑恢复节能休眠。
+    static constexpr qint64 kCompactInputHoldMs = 200;
+    const bool compactInputHold = compact && now - m_lastInput < kCompactInputHoldMs;
     const bool canStopTimer =
-        compact || (now - m_lastInput >= 750 && !m_archiveOverview && !m_pacing.awaitingConsumption());
+        compact ? !compactInputHold
+                : (now - m_lastInput >= 750 && !m_archiveOverview && !m_pacing.awaitingConsumption());
     // 用实时成员而非 tick 开头的局部快照：step() 里可能刚把 m_detailGrace 置真。
     const bool settled = nowPaused || (m_sceneSleeping && !scene.changed() && !m_detailGrace);
     if (!forceAnimate && canStopTimer && !m_pressed && settled &&
