@@ -23,7 +23,8 @@ struct HudV4Bin {
 enum class HudV4Stage {
     Step, AppStep, Scene, Commands, Layout, Publish, Paint, UploadEnqueue,
     StepSetup, SceneCompare, SceneState, HudDiff, StateExport, HitExport,
-    RowBuild, RowHit, RowBlit, RowLookup, Count
+    RowBuild, RowHit, RowBlit, RowLookup,
+    HitRaw, HitConvert, HitCompare, HitModel, HitNotify, Count
 };
 enum class HudV4Op { Text, Image, Clip, Fill, Other, Avatar, Rounded, ImageLookup, ImageScale, ImageDraw, Count };
 
@@ -75,7 +76,8 @@ inline void emitHudV4Sample() {
                                     "hudLayout", "hudPublish", "paintRegion", "uploadEnqueue",
                                     "stepSetup", "sceneCompare", "sceneState", "hudDiff",
                                     "stateExport", "hitExport", "rowBuild", "rowHit",
-                                    "rowFirstBlit", "rowLookup"};
+                                    "rowFirstBlit", "rowLookup",
+                                    "hitRaw", "hitConvert", "hitCompare", "hitModel", "hitNotify"};
     const char *const opNames[] = {"opText", "opImage", "opClip", "opFill", "opOther", "opAvatar30", "opRounded", "imageLookup", "imageScale", "imageDraw"};
     for (std::size_t i = 0; i < stages.size(); ++i) emitBin(stageNames[i], stages[i]);
     for (std::size_t i = 0; i < ops.size(); ++i) emitBin(opNames[i], ops[i]);

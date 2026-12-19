@@ -967,6 +967,23 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
     }
+#ifdef Q_OS_ANDROID
+    if (androidLandscapePlayer()) {
+        width = actualStageWidth;
+        m_glassBackend = GlassBackend::None;
+        m_glassSeekExpanded = false;
+        m_glassSeekMotion = {};
+        m_landscapePage = {};
+        m_outgoingLandscapePage = {};
+        m_outgoingLandscapeCommands = {};
+        m_outgoingLandscapeGlass = {};
+        m_landscapeFadeStart = -1.;
+        m_landscapeReturningDisc = false;
+        drawAndroidLandscapePlayer(width);
+        drawQueueFeedback(width);
+        return;
+    }
+#endif
     // During desktop transitions draw the archive beneath the fading settings page.
     if (m_glassBackend == GlassBackend::None && desktopSettingsOpen() && motion.finished()) {
         width = actualStageWidth;

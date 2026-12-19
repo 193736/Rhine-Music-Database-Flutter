@@ -67,6 +67,7 @@ class NativeHud : public QObject {
     }
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
+    bool androidLandscapePlayer() const;
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
@@ -477,6 +478,9 @@ class NativeHud : public QObject {
     LandscapePage landscapePage() const;
     void prepareLandscapePage(LandscapePage page, double time);
     void drawLandscapePage(double width);
+#ifdef Q_OS_ANDROID
+    void drawAndroidLandscapePlayer(double width);
+#endif
     QJsonObject sourceState() const;
     void drawMobile(double time, const QString &scope, double stageWidth);
     ResponsiveHudContent::Model *m_contentSink = nullptr;

@@ -347,6 +347,12 @@ constexpr double WHEEL_SMOOTHING = 0.5;
 constexpr double WHEEL_DISTANCE_TAIL = 6;
 // 只有低于实际显示精度的浮点尾差才可视为收束，时间和诊断计数不参与画面失效。
 // RMD_V5_MODE=rows
+// RMD_V6_MODE=hits
+#ifdef Q_OS_ANDROID
+constexpr bool useCommentHitModel = true;
+#else
+constexpr bool useCommentHitModel = false;
+#endif
 #if defined(Q_OS_ANDROID)
 constexpr bool useFastSceneCompare = false;
 #else
@@ -2622,6 +2628,37 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
     }
 }
 
+void CommentHitModel::updateHits(const QVariantList &next) {
+    const int previousCount = int(m_rows.size());
+    const int nextCount = int(next.size());
+    const int common = std::min(previousCount, nextCount);
+    if (nextCount < previousCount) {
+        beginRemoveRows({}, nextCount, previousCount - 1);
+        m_rows.erase(m_rows.begin() + nextCount, m_rows.end());
+        endRemoveRows();
+    }
+    int firstChanged = -1;
+    int lastChanged = -1;
+    for (int i = 0; i < common; ++i) {
+        if (m_rows.at(i) == next.at(i)) continue;
+        m_rows[i] = next.at(i);
+        if (firstChanged < 0) firstChanged = i;
+        lastChanged = i;
+    }
+    if (firstChanged >= 0) {
+        emit dataChanged(index(firstChanged), index(lastChanged), {Qt::UserRole + 1});
+    }
+    if (nextCount > previousCount) {
+        beginInsertRows({}, previousCount, nextCount - 1);
+        for (int i = previousCount; i < nextCount; ++i) m_rows.append(next.at(i));
+        endInsertRows();
+    }
+}
+
+QAbstractItemModel *Engine::commentHitModel() {
+    return useCommentHitModel ? &m_commentHitModel : nullptr;
+}
+
 void Engine::step(double time) {
     RMD_V4_SCOPE(v4Step, Step);
     RMD_V4_SCOPE(v5Setup, StepSetup);
@@ -2872,7 +2909,10 @@ void Engine::step(double time) {
                      m_frame.value("mode") == "detail" && !m_frame.value("viewer").toBool() &&
                      current["kind"] == "song" && PlaybackQueue::identity(current) == identity && playing;
     SceneLayer layer = SceneLayer::Live;
-    if (compact && !dedicatedScene) {
+    if (app->hud.androidLandscapePlayer()) {
+        // The opaque player draws the record in the cached HUD background.
+        layer = SceneLayer::Hidden;
+    } else if (compact && !dedicatedScene) {
         if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
@@ -3115,11 +3155,36 @@ void Engine::step(double time) {
     }
     RMD_V4_FINISH(v5State);
     RMD_V4_SCOPE(v5Hits, HitExport);
-    auto hits = object["hits"].toArray().toVariantList();
-    if (hits != m_hits) {
-        m_hits = hits;
-        emit hitsChanged();
+    const bool commentHitsActive = useCommentHitModel &&
+        m_state.value("compactLayout").toBool() && m_state.value("commentsMode").toBool() &&
+        m_state.value("modal").toString().isEmpty();
+    RMD_V4_SCOPE(v6Raw, HitRaw);
+    const auto hitArray = object["hits"].toArray();
+    const bool unchanged = commentHitsActive && m_commentHitsActive && hitArray == m_commentHitJson;
+    RMD_V4_FINISH(v6Raw);
+    if (!unchanged) {
+        RMD_V4_SCOPE(v6Convert, HitConvert);
+        const auto hits = hitArray.toVariantList();
+        RMD_V4_FINISH(v6Convert);
+        RMD_V4_SCOPE(v6Compare, HitCompare);
+        const bool changed = hits != m_hits;
+        RMD_V4_FINISH(v6Compare);
+        if (changed) m_hits = hits;
+        if (commentHitsActive && (changed || !m_commentHitsActive)) {
+            RMD_V4_SCOPE(v6Model, HitModel);
+            m_commentHitModel.updateHits(m_hits);
+        } else if (!commentHitsActive && m_commentHitsActive) {
+            RMD_V4_SCOPE(v6Model, HitModel);
+            m_commentHitModel.updateHits({});
+        }
+        if (changed) {
+            RMD_V4_SCOPE(v6Notify, HitNotify);
+            emit hitsChanged();
+        }
+        if (commentHitsActive) m_commentHitJson = hitArray;
+        else if (m_commentHitsActive) m_commentHitJson = {};
     }
+    m_commentHitsActive = commentHitsActive;
     RMD_V4_FINISH(v5Hits);
     if (scene.isProfiling()) {
         scene.timings.engineMs = frameTimer.nsecsElapsed() / 1000000.;

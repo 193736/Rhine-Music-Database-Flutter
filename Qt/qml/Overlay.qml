@@ -292,7 +292,9 @@ Item {
         scale: overlay.stageScale
         transformOrigin: Item.TopLeft
         Repeater {
-            model: rhine.hits
+            model: overlay.compactLayout && rhine.state.commentsMode === true &&
+                   !rhine.state.modal && rhine.commentHitModel
+                   ? rhine.commentHitModel : rhine.hits
             delegate: Item {
                 id: hitItem
                 required property var modelData
@@ -367,6 +369,7 @@ Item {
                     cursorShape: backdrop ? Qt.ArrowCursor : Qt.PointingHandCursor
                     property point pressOrigin
                     property bool pressMoved: false
+                    property string pressedHitAction: ""
                     onEntered: rhine.pointer("pointerleave", 0, 0)
                     onPositionChanged: function (mouse) {
                         // Desktop mouse drag should start immediately; touch is
@@ -396,13 +399,19 @@ Item {
                         inputLayer.forceActiveFocus();
                         pressOrigin = Qt.point(mouse.x, mouse.y);
                         pressMoved = false;
+                        pressedHitAction = modelData.action;
                     }
                     onReleased: {
-                        if (!pressMoved && containsMouse) {
-                            rhine.action(modelData.action);
+                        const action = pressedHitAction;
+                        pressedHitAction = "";
+                        if (!pressMoved && containsMouse && action !== "" && action === modelData.action) {
+                            rhine.action(action);
                         }
                     }
-                    onCanceled: pressMoved = false
+                    onCanceled: {
+                        pressMoved = false;
+                        pressedHitAction = "";
+                    }
                     onWheel: function (wheel) {
                         var p = mapToItem(inputLayer, wheel.x, wheel.y);
                         rhine.wheelInput(p.x / overlay.stageScale, p.y / overlay.stageScale, wheel.pixelDelta.y, wheel.angleDelta.y);

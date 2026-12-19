@@ -10,6 +10,7 @@
 #ifdef Q_OS_DARWIN
 #include "fg/FgFrameTap.h"
 #endif
+#include <QAbstractListModel>
 #include <QQueue>
 #include <QElapsedTimer>
 #include <QSet>
@@ -28,10 +29,34 @@ class AppleHudGlass;
 #ifdef Q_OS_WIN
 class QShortcut;
 #endif
+// Holds the same hit descriptors as the existing input API. Updating role data
+// leaves the QML delegates in place while the comment viewport scrolls.
+class CommentHitModel final : public QAbstractListModel {
+public:
+    int rowCount(const QModelIndex &parent = {}) const override {
+        return parent.isValid() ? 0 : int(m_rows.size());
+    }
+    QHash<int, QByteArray> roleNames() const override {
+        return {{Qt::UserRole + 1, "modelData"}};
+    }
+    QVariant data(const QModelIndex &index, int role) const override {
+        if (!index.isValid() || index.model() != this || index.column() != 0 ||
+            index.row() < 0 || index.row() >= m_rows.size() || role != Qt::UserRole + 1) {
+            return {};
+        }
+        return m_rows.at(index.row());
+    }
+    void updateHits(const QVariantList &next);
+
+private:
+    QVariantList m_rows;
+};
+
 class Engine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(QVariantList hits READ hits NOTIFY hitsChanged)
+    Q_PROPERTY(QAbstractItemModel* commentHitModel READ commentHitModel CONSTANT)
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
   public:
@@ -56,6 +81,7 @@ class Engine : public QObject {
     bool sceneLayerFrozen() const {
         return sceneLayer() == SceneLayer::Frozen;
     }
+    QAbstractItemModel *commentHitModel();
     QVariantList hits() const {
         return m_hits;
     }
@@ -568,6 +594,9 @@ class Engine : public QObject {
     double m_height = 720;
     QVariantMap m_state;
     QVariantList m_hits;
+    CommentHitModel m_commentHitModel;
+    QJsonArray m_commentHitJson;
+    bool m_commentHitsActive = false;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。
