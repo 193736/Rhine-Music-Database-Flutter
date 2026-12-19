@@ -782,6 +782,32 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
         const double wide = length * (size * 1.15 + qMax(0.0, tracking));
         return QRectF(x - size * 0.25, y - size * 1.35, wide + size * 0.5, size * 3.0);
     };
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    // One in eight command batches. Merge once and only sample the outer batch.
+    static thread_local unsigned batch = 0;
+    static thread_local unsigned depth = 0;
+    struct V4Batch {
+        unsigned &depth;
+        const bool sampled;
+        decltype(RhineRender::hudV4Window().ops) bins{};
+        ~V4Batch() {
+            --depth;
+            if (!sampled) return;
+            auto &window = RhineRender::hudV4Window();
+            QMutexLocker lock(&window.mutex);
+            for (std::size_t i = 0; i < bins.size(); ++i) {
+                auto &to = window.ops[i];
+                const auto &from = bins[i];
+                to.count += from.count;
+                to.total += from.total;
+                if (from.peak > to.peak) to.peak = from.peak;
+                to.over4 += from.over4;
+                to.over8 += from.over8;
+                to.over16 += from.over16;
+            }
+        }
+    } v4Batch{depth, depth++ == 0 && (++batch % 8 == 0)};
+#endif
     for (const auto &v : commands) {
         const auto a = v.toArray();
         auto op = a[0].toString();
@@ -789,6 +815,22 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
         if (opTiming) {
             opClock.start();
         }
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+        using RhineRender::HudV4Op;
+        const auto category = [&] {
+            if (op == "text" || op == "rolling-text" || op == "blur-text") return HudV4Op::Text;
+            if (op == "image" || op == "rounded-image") return HudV4Op::Image;
+            if (op == "clip") return HudV4Op::Clip;
+            if (op == "fill" || op == "gradient" || op == "frosted-panel") return HudV4Op::Fill;
+            return HudV4Op::Other;
+        };
+        struct V4Operation {
+            RhineRender::HudV4Bin *bin;
+            QElapsedTimer timer;
+            ~V4Operation() { if (bin) bin->add(timer.nsecsElapsed()); }
+        } v4Operation{v4Batch.sampled ? &v4Batch.bins[int(category())] : nullptr, {}};
+        if (v4Operation.bin) v4Operation.timer.start();
+#endif
         if (op == "save") {
             c.save();
             if (cullEnabled) {

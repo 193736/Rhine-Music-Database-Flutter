@@ -1038,6 +1038,7 @@ void Engine::updateDetailGrace(qint64 nowMs) {
     m_detailGrace = m_detailEnterWallMs >= 0 && nowMs - m_detailEnterWallMs < 1200;
 }
 void Engine::publishHudFrame() {
+    RMD_V4_SCOPE(v4Publish, Publish);
     emit hudUpdated();
 }
 void Engine::tick() {
@@ -2594,6 +2595,7 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
 }
 
 void Engine::step(double time) {
+    RMD_V4_SCOPE(v4Step, Step);
     RMD_HUD_SCOPE(rmdStep, "step");
     if (!ready()) {
         return;
@@ -2679,7 +2681,9 @@ void Engine::step(double time) {
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
 #endif
+    RMD_V4_SCOPE(v4App, AppStep);
     const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    RMD_V4_FINISH(v4App);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }

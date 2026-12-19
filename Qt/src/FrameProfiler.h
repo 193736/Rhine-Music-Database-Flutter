@@ -167,5 +167,11 @@ class FrameProfiler : public QObject {
     std::atomic<quint64> presents{0};
     QMutex m_gapMutex;
     QList<double> m_gapsMs;
+    // Guarded by m_gapMutex, shared with the sample window.
+    struct SyncWindow {
+        int valid = 0, invalid = 0, over4 = 0, overBudget = 0, over16 = 0;
+        qint64 peakNs = 0;
+    };
+    SyncWindow rmdWindow;
     qint64 epochMs = 0;
 };

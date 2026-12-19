@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "RmdHudScope.h"
 #include "NativeApplication.h"
 #include "MobileTarget.h"
 #include "PlatformFeatures.h"
@@ -323,7 +324,9 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         completeProtectedStartup();
         reuseScene = false;
     }
+    RMD_V4_SCOPE(v4Scene, Scene);
     const auto frame = reuseScene ? music.frame : m_scene->sample(time, true, music.current.value("kind") == "song");
+    RMD_V4_FINISH(v4Scene);
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double nacSampleMs = double(nacTimer.nsecsElapsed()) / 1e6;
 #endif
@@ -353,7 +356,9 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         drawClock.start();
     }
 #endif
+    RMD_V4_SCOPE(v4Commands, Commands);
     hud.draw(frame, width, time, windowWidth);
+    RMD_V4_FINISH(v4Commands);
     // 下一帧采样时生效：竖屏选择专辑页的 3D 文字层不越过列表顶部。
     m_scene->setArchiveTextClip(hud.archiveTextClip());
     const double drawMs = drawClock.isValid() ? drawClock.nsecsElapsed() / 1e6 : 0;

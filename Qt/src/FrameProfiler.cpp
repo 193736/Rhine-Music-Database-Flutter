@@ -336,6 +336,22 @@ void FrameProfiler::attach(QQuickWindow *window) {
             presentGapNs.store(previous ? now - previous : 0, std::memory_order_relaxed);
             presents.fetch_add(1, std::memory_order_relaxed);
             QMutexLocker lock(&m_gapMutex);
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            if (previous) {
+                if (previous <= rmdSyncStart && rmdSyncStart > 0 &&
+                    rmdSyncStart <= rmdSyncEnd && rmdSyncEnd <= now) {
+                    const auto duration = rmdSyncEnd - rmdSyncStart;
+                    ++rmdWindow.valid;
+                    rmdWindow.over4 += int(duration > 4000000);
+                    rmdWindow.overBudget += int(duration > 8333333);
+                    rmdWindow.over16 += int(duration > 16666666);
+                    if (duration > rmdWindow.peakNs)
+                        rmdWindow.peakNs = duration;
+                } else {
+                    ++rmdWindow.invalid;
+                }
+            }
+#endif
             if (previous && m_gapsMs.size() < 4096) {
                 m_gapsMs.append((now - previous) / 1000000.);
             }
@@ -552,6 +568,7 @@ void FrameProfiler::updateSampling() {
         presentNs.store(0, std::memory_order_relaxed);
         QMutexLocker lock(&m_gapMutex);
         m_gapsMs.clear();
+        rmdWindow = SyncWindow{};
         m_stepCount = 0;
         m_stepTotalMs = m_stepMaxMs = 0;
     }
@@ -573,10 +590,23 @@ void FrameProfiler::sample() {
     const auto resources = m_engine->performance();
     const auto sceneFrames = resources.value("renderFrames").toULongLong();
     QList<double> gaps;
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    SyncWindow syncSample;
+#endif
     {
         QMutexLocker lock(&m_gapMutex);
         gaps.swap(m_gapsMs);
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+        syncSample = rmdWindow;
+        rmdWindow = SyncWindow{};
+#endif
     }
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    qInfo("RMD_SYNC valid=%d invalid=%d over4=%d over8333us=%d over16667us=%d peakMs=%.3f",
+          syncSample.valid, syncSample.invalid, syncSample.over4, syncSample.overBudget,
+          syncSample.over16, double(syncSample.peakNs) / 1e6);
+    RhineRender::emitHudV4Sample();
+#endif
     std::sort(gaps.begin(), gaps.end());
     const auto percentile = [&gaps](double fraction) {
         if (gaps.isEmpty()) {

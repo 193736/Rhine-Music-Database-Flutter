@@ -1,4 +1,5 @@
 #include "NativeHud.h"
+#include "RmdHudScope.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -1377,7 +1378,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["pluginInstall"] = pluginInstall;
         mobile["pluginInstallLines"] = QJsonArray::fromStringList(pluginInstallLines());
     }
+    RMD_V4_SCOPE(v4Layout, Layout);
     m_responsive.arrange(commands, hits, mobile, scope, *m_glyphs, &glassSurfaces);
+    RMD_V4_FINISH(v4Layout);
 #ifdef Q_OS_ANDROID
     // [hud-layers] 竖屏 compact 的静态前缀长度（arrange 拆分后的静态段命令数）：
     // 顶栏 / 遮罩 / 工具条进静态层，滚动列表留在动态层。

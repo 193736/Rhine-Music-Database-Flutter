@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../RmdHudScope.h"
+
 #include <QImage>
 #include <QPainter>
 #include <QSGTexture>
@@ -53,6 +55,7 @@ class HudUploadTexture final : public QSGTexture {
      * 脏区由命令流比对算出（见 render/HudDirtyRect.h），列表滚动时只更新曲目条带。
      */
     void paintRegion(QSize pixels, QRect region, const std::function<void(QPainter &)> &draw) {
+        RMD_V4_SCOPE(v4Paint, Paint);
         if (canvas.size() != pixels) {
             canvas = QImage(pixels, format == QRhiTexture::BGRA8
                                        ? QImage::Format_ARGB32_Premultiplied
@@ -79,6 +82,7 @@ class HudUploadTexture final : public QSGTexture {
         dirty = dirty.united(area);
     }
     void commitTextureOperations(QRhi *rhi, QRhiResourceUpdateBatch *updates) override {
+        RMD_V4_SCOPE(v4Upload, UploadEnqueue);
         if (!texture || texture->pixelSize() != canvas.size()) {
             if (texture) {
                 texture->deleteLater();
