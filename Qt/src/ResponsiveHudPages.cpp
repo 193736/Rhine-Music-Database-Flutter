@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "RmdHudScope.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include "ProviderRegistry.h"
@@ -774,6 +775,7 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
     return y + m_scroll + 20;
 }
 double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
+    RMD_V4_SCOPE(v7Layout, DiscoverLayout);
     const auto &m = *m_discover;
     // 发现页使用规范中的精确语义色；其它移动页继续沿用各自原有主题值。
     const QJsonArray panel = m.dark ? c.surface : QJsonArray{248. / 255., 247. / 255., 238. / 255., 1.};
@@ -864,9 +866,15 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
 
     double y = 130 - m_scroll;
     for (const auto &section : m.sections) {
-        sectionTitle(y, section.title, section.english);
+        if (!discoverViewportOptimization || (y + 38. >= railViewport.top() && y <= railViewport.bottom())) {
+            sectionTitle(y, section.title, section.english);
+        }
         y += 38;
         if (section.entries.isEmpty()) {
+            if (discoverViewportOptimization && (y + 70. < railViewport.top() || y > railViewport.bottom())) {
+                y += 70.;
+                continue;
+            }
             const auto status = section.loading            ? QStringLiteral("正在读取…")
                                 : section.status.isEmpty() ? QStringLiteral("暂无内容")
                                                            : section.status;
@@ -894,11 +902,19 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
         setMaximum(section.id, std::max(0., contentWidth - railViewport.width()));
         const double offset = horizontal(section.id);
         const QRectF clip{20, y, 353, cardHeight};
+        if (discoverViewportOptimization && (clip.bottom() + 1. < railViewport.top() ||
+                                             clip.top() - 1. > railViewport.bottom())) {
+            y += cardHeight + 18.;
+            continue;
+        }
+        const int first = discoverViewportOptimization
+                              ? std::max(0, int(std::floor(offset / stride)) - 1) : 0;
         c.save();
         c.clip(railViewport);
-        for (int position = 0; position < section.entries.size(); ++position) {
+        for (int position = first; position < section.entries.size(); ++position) {
             const auto &entry = section.entries.at(position);
             const QRectF card{20 + position * stride - offset, y, cardWidth, cardHeight};
+            if (discoverViewportOptimization && card.left() > railViewport.right()) break;
             if (card.right() < railViewport.left() || card.left() > railViewport.right()) {
                 continue;
             }

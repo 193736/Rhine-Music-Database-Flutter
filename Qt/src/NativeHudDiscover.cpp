@@ -1,4 +1,5 @@
 #include "NativeHud.h"
+#include "RmdHudScope.h"
 #include "DiscoverArtwork.h"
 #include "DiscoverMusicCard.h"
 #include "MusicDiscover.h"
@@ -24,11 +25,28 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
     model.loadedCount = discover.items.size();
     if (m_responsive.compact()) {
         model.onePage = true;
+        const auto scope = music.provider + ":" + QString::number(music.accountGeneration()) +
+                           ":sections:" + QString::number(discover.sectionsGeneration);
+        constexpr bool optimize = ResponsiveHudLayout::discoverViewportOptimization;
+        RMD_V4_SCOPE(v7Model, DiscoverModel);
+        if (optimize && m_discoverSectionCacheScope != scope) {
+            m_discoverSectionCache.clear();
+            m_discoverSectionCacheScope = scope;
+        }
         const auto makeSection = [&](const QString &id, const QString &source, const QString &title,
                                      const QString &english, bool featured, int first, int count) {
             const auto state = discover.sections.constFind(source);
             if (state == discover.sections.cend()) {
                 return;
+            }
+            if (optimize) {
+                const auto cached = m_discoverSectionCache.constFind(id);
+                if (cached != m_discoverSectionCache.cend() && cached->items == state->items &&
+                    cached->status == state->status && cached->loading == state->loading &&
+                    cached->failed == state->failed) {
+                    model.sections.append(cached->section);
+                    return;
+                }
             }
             DiscoverMusicCard::Section section;
             section.id = id;
@@ -57,6 +75,10 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
             if (section.entries.isEmpty() && id == QStringLiteral("recommended")) {
                 section.status = QStringLiteral("暂无更多推荐");
             }
+            if (optimize) {
+                m_discoverSectionCache.insert(id, {state->items, state->status, state->loading,
+                                                  state->failed, section});
+            }
             model.sections.append(section);
         };
 
@@ -68,6 +90,8 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
         makeSection("albums", "albums", "新专辑", "NEW RELEASES", false, 0, 8);
         makeSection("categories", "categories", "分类歌单", "PLAYLIST CATEGORIES", false, 0, 8);
         makeSection("history", "history", "最近播放", "LISTENING HISTORY", false, 0, 8);
+        RMD_V4_FINISH(v7Model);
+        RMD_V4_SCOPE(v7Art, DiscoverArtwork);
 
         QStringList urls;
         const auto visibleEntries = m_responsive.discoverVisibleEntries(model);
@@ -88,8 +112,19 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
         if (!m_discoverArtwork) {
             m_discoverArtwork = new DiscoverArtwork(m_host, this);
         }
-        const auto scope = music.provider + ":" + QString::number(music.accountGeneration()) +
-                           ":sections:" + QString::number(discover.sectionsGeneration);
+        if (optimize) {
+            // Queue visible artwork first. Keep adjacent cards resident on small reversals.
+            const auto nearby = m_responsive.discoverVisibleEntries(model, 1);
+            for (const auto &[sectionIndex, entryIndex] : nearby) {
+                if (urls.size() >= 24) break;
+                const auto &section = model.sections.at(sectionIndex);
+                const auto state = discover.sections.constFind(section.source);
+                if (state == discover.sections.cend()) continue;
+                const auto cover = state->items.at(section.entries.at(entryIndex).index)
+                                       .toObject().value("cover").toString();
+                if (!cover.isEmpty() && !urls.contains(cover)) urls.append(cover);
+            }
+        }
         m_discoverArtwork->show(scope, urls);
         for (const auto &[sectionIndex, entryIndex] : visibleEntries) {
             auto &section = model.sections[sectionIndex];
@@ -101,6 +136,7 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
                 entry.imageAspect = double(cover.width()) / cover.height();
             }
         }
+        RMD_V4_FINISH(v7Art);
         m_responsive.setDiscover(model);
         if (!m_pendingDiscoverSection.isEmpty()) {
             for (const auto &section : model.sections) {

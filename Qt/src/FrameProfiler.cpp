@@ -619,6 +619,13 @@ void FrameProfiler::sample() {
           double(elapsedNs) / 1e6, static_cast<unsigned long long>(count - m_previousPresents),
           int(gaps.size()), percentile(.5), percentile(.95), percentile(.99),
           double(syncNs.load(std::memory_order_relaxed)) / 1e6);
+#if defined(Q_OS_ANDROID)
+    const auto state = m_engine->state();
+    if (state.value("compactLayout").toBool() && state.value("modal").toString() == QStringLiteral("discover")) {
+        const auto *screen = m_window ? m_window->screen() : nullptr;
+        qInfo("RMD_DISCOVER_HZ qtHz=%.2f", screen ? screen->refreshRate() : 0.);
+    }
+#endif
 #endif
     const auto over = [&gaps](double milliseconds) {
         return int(std::count_if(gaps.begin(), gaps.end(),

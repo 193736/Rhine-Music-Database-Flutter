@@ -1,5 +1,6 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
+#include <optional>
 #include "Hud.h"
 #include "Engine.h"
 #include "render/HotPathProbe.h"
@@ -295,6 +296,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                           qCeil(dirty.width() * sx) + 1, qCeil(dirty.height() * sy) + 1);
         return cover.intersected(QRect(QPoint(0, 0), grid));
     };
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    const auto hudState = m_engine ? m_engine->state() : QVariantMap{};
+    const bool discoverPaint = hudState.value("compactLayout").toBool() &&
+                               hudState.value("modal").toString() == QStringLiteral("discover");
+#endif
     auto paintLayer = [&](QSGSimpleTextureNode *target, const QRect &region,
                           const QJsonArray &commands, bool isStatic, const QSize &grid) {
         if (region.isEmpty()) {
@@ -322,6 +328,10 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             stats.partialPaints.fetch_add(1, std::memory_order_relaxed);
         }
         auto texture = static_cast<RhineRender::HudUploadTexture *>(target->texture());
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+        std::optional<RhineRender::HudV4Scope> discoverTimer;
+        if (discoverPaint) discoverTimer.emplace(RhineRender::HudV4Stage::DiscoverPaint);
+#endif
         texture->paintRegion(grid, region, [&](QPainter &painter) {
             painter.scale(double(grid.width()) / logical.width(),
                           double(grid.height()) / logical.height());

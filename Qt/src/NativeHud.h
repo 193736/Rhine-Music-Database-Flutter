@@ -382,6 +382,15 @@ class NativeHud : public QObject {
     QString m_sortNotice;
     // QObject 子对象拥有生命周期，封面回调不跨越 HUD 销毁。
     DiscoverArtwork *m_discoverArtwork = nullptr;
+    struct DiscoverSectionCache {
+        QJsonArray items;
+        QString status;
+        bool loading = false;
+        bool failed = false;
+        DiscoverMusicCard::Section section;
+    };
+    QString m_discoverSectionCacheScope;
+    QHash<QString, DiscoverSectionCache> m_discoverSectionCache;
     DiscoverArtwork *m_libraryArtwork = nullptr;
     DiscoverArtwork *m_libraryGalleryArtwork = nullptr;
     DiscoverArtwork *m_detailArtwork = nullptr;

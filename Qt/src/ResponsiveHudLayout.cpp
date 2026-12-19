@@ -982,15 +982,17 @@ double ResponsiveHudLayout::tabIndicator(const QString &group, double target) {
 
 /** 单页发现只预取纵向可见栏目中横向接近视口的封面，避免整页封面同时加载造成缓存抖动。 */
 QVector<QPair<int, int>>
-ResponsiveHudLayout::discoverVisibleEntries(const DiscoverMusicCard::Model &model) const {
+ResponsiveHudLayout::discoverVisibleEntries(const DiscoverMusicCard::Model &model, int overscan) const {
     QVector<QPair<int, int>> result;
     if (!m_compact || !model.onePage) {
         return result;
     }
     constexpr double contentTop = 130.;
     const double discoverBottomInset = m_appleGlass ? 0. : 34. + 110.;
-    const double viewportTop = m_scroll;
-    const double viewportBottom = m_scroll + std::max(0., m_height - discoverBottomInset - contentTop);
+    const double viewportHeight = std::max(0., m_height - discoverBottomInset - contentTop);
+    const double reserve = overscan ? viewportHeight : 0.;
+    const double viewportTop = m_scroll - reserve;
+    const double viewportBottom = m_scroll + viewportHeight + reserve;
     double cursor = 0;
     for (int index = 0; index < model.sections.size(); ++index) {
         const auto &section = model.sections.at(index);
@@ -1000,13 +1002,14 @@ ResponsiveHudLayout::discoverVisibleEntries(const DiscoverMusicCard::Model &mode
             const double cardWidth = section.featured ? DiscoverFeatureWidth : DiscoverCardWidth;
             const double stride = cardWidth + (section.featured ? DiscoverFeatureGap : DiscoverCardGap);
             const double offset = m_discoverHorizontal.value(section.id);
-            const int first = std::max(0, int(std::floor(offset / stride)) - 1);
+            const double horizontalGuard = overscan ? stride : 0.;
+            const int first = std::max(0, int(std::floor((offset - horizontalGuard) / stride)) - 1);
             for (int position = first; position < section.entries.size(); ++position) {
                 const double left = position * stride - offset;
-                if (left >= 353.) {
+                if (left >= 353. + horizontalGuard) {
                     break;
                 }
-                if (left + cardWidth > 0.) {
+                if (left + cardWidth > -horizontalGuard) {
                     result.append({index, position});
                 }
             }

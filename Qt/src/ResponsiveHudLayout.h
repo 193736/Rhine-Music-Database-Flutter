@@ -105,7 +105,13 @@ class ResponsiveHudLayout {
         return m_settingsMaximum;
     }
     QPair<int, int> resultWindow(int count, bool search, bool gallery, bool liked) const;
-    QVector<QPair<int, int>> discoverVisibleEntries(const DiscoverMusicCard::Model &model) const;
+// RMD_V7_MODE=discover
+#ifdef Q_OS_ANDROID
+    static constexpr bool discoverViewportOptimization = true;
+#else
+    static constexpr bool discoverViewportOptimization = false;
+#endif
+    QVector<QPair<int, int>> discoverVisibleEntries(const DiscoverMusicCard::Model &model, int overscan = 0) const;
     void focusDiscoverSection(const QString &id);
     void setAuxiliary(QVector<ResponsiveHudContent::Item> items) {
         m_auxiliary = std::move(items);
