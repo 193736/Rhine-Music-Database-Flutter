@@ -1,6 +1,5 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
-#include <QRegion>
 #include "Glyphs.h"
 #include <QFile>
 #include <QCoreApplication>
@@ -827,26 +826,6 @@ bool Glyphs::drawDiscoverTile(QPainter &p, const QJsonArray &commands, qsizetype
     if (invertible) {
         p.setWorldTransform(inverse);
         p.setRenderHint(QPainter::SmoothPixmapTransform, false);
-#ifdef Q_OS_ANDROID
-        // Only replace opaque interior pixels. Preserve antialiased borders and padding.
-        if (discoverSubmit && color(local.at(0).toArray().at(1)).alpha() == 255) {
-            const QPoint dst = origin + entry->offset;
-            const QRect outer(dst, entry->pixels.size());
-            const QRect inner = tx.mapRect(card).toAlignedRect().adjusted(2,2,-2,-2);
-            if (!inner.isEmpty() && outer.contains(inner) &&
-                (!p.hasClipping() || p.clipPath().contains(QRectF(inner))) &&
-                discoverSubmit(entry->pixels, inner.translated(-dst), inner)) {
-                p.save();
-                p.setCompositionMode(QPainter::CompositionMode_Source);
-                p.fillRect(inner, Qt::transparent);
-                p.restore();
-                for (const QRect &strip : QRegion(outer).subtracted(QRegion(inner)))
-                    p.drawImage(strip.topLeft(), entry->pixels, strip.translated(-dst));
-                p.restore();
-                return true;
-            }
-        }
-#endif
         p.drawImage(origin + entry->offset, entry->pixels);
     }
     p.restore();

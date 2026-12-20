@@ -1,7 +1,6 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
 #include <optional>
-#include "Glyphs.h"
 #include "Hud.h"
 #include "Engine.h"
 #include "render/HotPathProbe.h"
@@ -17,58 +16,192 @@
 #include <QtMath>
 #endif
 #ifdef Q_OS_ANDROID
+#include "render/HudDirtyRect.h"
+#include <QSGClipNode>
+#include <QSGGeometry>
+#include <QSGTexture>
+#include <QJsonObject>
+#include <sys/system_properties.h>
+#include <cmath>
+#include <utility>
 namespace {
-struct V9Card final : QSGSimpleTextureNode {
-    qint64 key = 0;
-    bool used = false;
-};
-struct V9Rail final : QSGTransformNode {
-    int row = -1, uploads = 0, hits = 0, frames = 0;
-    bool submit(QQuickWindow *win, QSizeF logical, QSize grid,
-                const QImage &image, QRect src, QRect dst) {
-        if (row != -1 && row != dst.y()) return false;
-        V9Card *card = nullptr;
-        for (auto n = firstChild(); n; n = n->nextSibling()) {
-            auto c = static_cast<V9Card *>(n);
-            if (!c->used && c->key == image.cacheKey()) { card = c; break; }
-        }
-        if (!card) {
-            if (uploaded || childCount() >= 8) return false;
-            auto texture = win->createTextureFromImage(image);
-            if (!texture) return false;
-            card = new V9Card;
-            card->key = image.cacheKey();
-            card->setTexture(texture);
-            card->setOwnsTexture(true);
-            card->setFiltering(QSGTexture::Linear);
-            appendChildNode(card);
-            uploaded = true;
-            ++uploads;
-        } else ++hits;
-        card->used = true;
-        row = dst.y();
-        const double sx = logical.width()/grid.width(), sy = logical.height()/grid.height();
-        card->setSourceRect(QRectF(src));
-        card->setRect(dst.x()*sx, dst.y()*sy, dst.width()*sx, dst.height()*sy);
-        return true;
-    }
-    bool uploaded = false;
-    void finish() {
-        for (auto n = firstChild(); n;) {
-            auto next = n->nextSibling();
-            auto card = static_cast<V9Card *>(n);
-            if (!card->used) { removeChildNode(card); delete card; }
-            else card->used = false;
-            n = next;
-        }
-        uploaded = false;
-        row = -1;
+bool v10Enabled() {
 #ifdef RHINE_ANDROID_DIAG
-        if (++frames == 60) {
-            qInfo("RMD_V9 frames=60 hits=%d uploads=%d live=%d", hits, uploads, childCount());
-            hits = uploads = frames = 0;
-        }
+    char mode[PROP_VALUE_MAX] = {};
+    __system_property_get("debug.rhine.hud10", mode);
+    if (mode[0] == '0') return false;
 #endif
+    return true;
+}
+struct V10Band {
+    QJsonArray ops;
+    QList<qint64> images;
+    QRectF rect;
+    QSize size;
+};
+struct V10Frame {
+    QList<V10Band> bands;
+    QJsonArray fixed;
+    QList<qint64> fixedImages;
+    QRectF viewport;
+    double sx = 0, sy = 0;
+    qint64 pixels = 0;
+
+    // Only accept the balanced compact discover stream produced by ResponsiveHudLayout.
+    template<class Lookup>
+    bool split(const QJsonArray &a, QSize grid, QSizeF logical, Lookup image) {
+        if (a.size() < 7 || a.size() > 3000) return false;
+        auto op = [&](int i) { return a.at(i).toArray().at(0).toString(); };
+        if (op(0)!="save" || op(1)!="scale" || op(2)!="save" || op(3)!="clip") return false;
+        const auto scale = a.at(1).toArray(), clip = a.at(3).toArray();
+        const double unit = scale.at(1).toDouble();
+        if (!(unit>0 && unit==scale.at(2).toDouble()) || clip.size()!=5 ||
+            clip.at(1).toDouble()!=0 || clip.at(3).toDouble()!=393) return false;
+        const double k=logical.height()/1080.*unit;
+        sx=k*grid.width()/logical.width();
+        sy=k*grid.height()/logical.height();
+        if (!(sx>0 && sy>0 && sx<16 && sy<16)) return false;
+        viewport=QRectF(0,clip.at(2).toDouble()*k,393*k,clip.at(4).toDouble()*k);
+        if (viewport.isEmpty()) return false;
+        int i=4;
+        while (i<a.size() && op(i)!="restore") {
+            if (bands.size()>=20) return false;
+            const bool rail=op(i)=="save";
+            if (rail) {
+                if (i+1>=a.size() || op(i+1)!="clip") return false;
+                const auto rc=a.at(i+1).toArray();
+                if (rc.at(1).toDouble()!=20 || rc.at(3).toDouble()!=353 ||
+                    rc.at(2).toDouble()>clip.at(2).toDouble() ||
+                    rc.at(2).toDouble()+rc.at(4).toDouble()+.001 <
+                       clip.at(2).toDouble()+clip.at(4).toDouble()) return false;
+                i+=2;
+            }
+            V10Band b;
+            double origin=0, low=0, high=0;
+            bool anchored=false;
+            int depth=0;
+            for (;i<a.size();++i) {
+                auto c=a.at(i).toArray();
+                const auto name=c.at(0).toString();
+                if (!depth && (name=="restore" || (!rail && name=="save"))) break;
+                if (name=="save") ++depth;
+                else if (name=="restore") --depth;
+                else if (name=="fill" || name=="image" || name=="text" ||
+                         name=="clip" || name=="translate") {
+                    const int yi=(name=="clip" || name=="translate") ? 2 : 3;
+                    if (c.size()<=yi || !c.at(yi).isDouble()) return false;
+                    if (name=="fill" && c.last().isObject()) {
+                        if (!c.last().toObject().contains("rmdDiscoverCard")) return false;
+                        c.removeLast(); // V8 tile metadata contains absolute coordinates.
+                    }
+                    const double y=c.at(yi).toDouble();
+                    if (!anchored) { origin=y; anchored=true; }
+                    const double rel=std::round((y-origin)*4096.)/4096.;
+                    c.replace(yi,rel);
+                    if (name=="image") b.images.append(image(c.at(1).toString()));
+                    else {
+                        const double h=name=="translate"?32.:
+                            name=="text"?c.at(4).toDouble()*2.:c.at(yi+2).toDouble();
+                        low=qMin(low,rel);
+                        high=qMax(high,rel+h);
+                    }
+                } else if (name!="scale" && name!="path" && name!="fill-path") return false;
+                b.ops.append(c);
+            }
+            if (depth || i>=a.size()) return false;
+            if (rail) ++i;
+            if (!anchored) continue;
+            low=std::floor(low)-5;
+            high=std::ceil(high)+5;
+            if (!(high>low && high-low<=1200)) return false;
+            b.size=QSize(qCeil(393*sx),qCeil((high-low)*sy));
+            pixels+=qint64(b.size.width())*b.size.height();
+            if (pixels>6000000 || b.size.width()>4096 || b.size.height()>4096) return false;
+            b.rect=QRectF(0,(origin+low)*k,b.size.width()*logical.width()/grid.width(),
+                          b.size.height()*logical.height()/grid.height());
+            if (!b.rect.intersects(viewport)) continue;
+            if (rail) b.ops.prepend(QJsonArray{"clip",20,low,353,high-low});
+            b.ops.prepend(QJsonArray{"translate",0,-low});
+            bands.append(b);
+        }
+        if (bands.isEmpty() || i>=a.size()-1 || op(i)!="restore") return false;
+        fixed.append(a.at(0)); fixed.append(a.at(1));
+        int balance=1;
+        for (++i;i<a.size();++i) {
+            const auto name=op(i);
+            if (name=="save") ++balance;
+            if (name=="restore" && --balance<0) return false;
+            fixed.append(a.at(i));
+            if (name=="image" || name=="rounded-image")
+                fixedImages.append(image(a.at(i).toArray().at(1).toString()));
+        }
+        return balance==0;
+    }
+};
+struct V10Tile final : QSGSimpleTextureNode {
+    V10Band key;
+};
+struct V10Layer final : QSGClipNode {
+    QJsonArray fixed;
+    QList<qint64> fixedImages;
+    double sx=0,sy=0;
+    int hits=0,builds=0;
+    qint64 texels=0;
+    template<class Paint>
+    bool sync(const V10Frame &f,QQuickWindow *win,Paint paint) {
+        if (!geometry()) {
+            setGeometry(new QSGGeometry(QSGGeometry::defaultAttributes_Point2D(),4));
+            setFlag(QSGNode::OwnsGeometry);
+            setIsRectangular(true);
+        }
+        if (clipRect()!=f.viewport) {
+            setClipRect(f.viewport);
+            QSGGeometry::updateRectGeometry(geometry(),f.viewport);
+            markDirty(QSGNode::DirtyGeometry);
+        }
+        QList<V10Tile*> old, next;
+        for (auto n=firstChild();n;n=n->nextSibling()) old.append(static_cast<V10Tile*>(n));
+        for (const auto &b:f.bands) {
+            V10Tile *tile=nullptr;
+            if (sx==f.sx && sy==f.sy) {
+                for (int j=0;j<old.size();++j) {
+                    const auto &key=old.at(j)->key;
+                    if (key.size==b.size && key.images==b.images && key.ops==b.ops) {
+                        tile=old.takeAt(j); ++hits; break;
+                    }
+                }
+            }
+            if (!tile) {
+                QImage img(b.size,QImage::Format_ARGB32_Premultiplied);
+                if (img.isNull()) return false;
+                img.fill(Qt::transparent);
+                QPainter p(&img);
+                if (!p.isActive()) return false;
+                p.setRenderHints(QPainter::Antialiasing|QPainter::TextAntialiasing|QPainter::SmoothPixmapTransform);
+                p.scale(f.sx,f.sy);
+                paint(&p,b.ops);
+                p.end();
+                auto tex=win->createTextureFromImage(img);
+                if (!tex) return false;
+                tile=new V10Tile;
+                tile->key=b;
+                tile->setTexture(tex);
+                tile->setOwnsTexture(true);
+                tile->setFiltering(QSGTexture::Linear);
+                appendChildNode(tile);
+                ++builds; texels+=qint64(img.width())*img.height();
+            }
+            if (tile->rect()!=b.rect) tile->setRect(b.rect);
+            next.append(tile);
+        }
+        for (auto n:old) { removeChildNode(n); delete n; }
+        auto cursor=firstChild();
+        for (auto n:next) {
+            if (n!=cursor) { removeChildNode(n); insertChildNodeBefore(n,cursor); }
+            cursor=n->nextSibling();
+        }
+        sx=f.sx; sy=f.sy;
+        return true;
     }
 };
 }
@@ -437,15 +570,8 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         const QRect staticRegion =
             (m_staticDirty || bgResized) ? pixelRegion(m_pendingStatic, m_staticFullRepaint || bgResized, pixels)
                                          : QRect();
-#ifdef Q_OS_ANDROID
-        // The rail is a child of the background, below the dynamic foreground.
-        auto rail = static_cast<V9Rail *>(background->firstChild());
-        const bool restoreCards = (rail && rail->childCount() != 0) || (width() < height() && m_pendingDirty.width()*m_pendingDirty.height() > width()*height()*.70 && m_engine->state().value("modal").toString() == QStringLiteral("discover"));
-#else
-        constexpr bool restoreCards = false;
-#endif
         const QRect dynamicRegion =
-            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized || restoreCards, foregroundPixels)
+            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized, foregroundPixels)
                                           : QRect();
         if (!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) {
             // 与单层路径同一口径：一帧记一次 paints，命令条数记两段之和，
@@ -461,24 +587,76 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
 #endif
             paintLayer(background, staticRegion, m_engine->hudStaticCommands(), true, pixels);
 #ifdef Q_OS_ANDROID
-            const bool refreshRail = !dynamicRegion.isEmpty();
-            // A partial invalidation following promotion restores the complete V8 layer once.
-            if (refreshRail && width() < height() && dynamicRegion == QRect(QPoint(), foregroundPixels) &&
-                m_engine->state().value("modal").toString() == QStringLiteral("discover") &&
-                (fgResized || m_fullRepaint || m_pendingDirty.isNull() ||
-                 pixelRegion(m_pendingDirty, false, foregroundPixels) == QRect(QPoint(), foregroundPixels) ||
-                 (m_pendingDirty.width() * m_pendingDirty.height() > width()*height()*.70)) &&
-                qEnvironmentVariableIntValue("RHINE_HUD_V9_DISABLE") == 0) {
-                if (!rail) { rail = new V9Rail; background->appendChildNode(rail); }
-                Glyphs::discoverSubmit = [&](const QImage &img, QRect src, QRect dst) {
-                    return rail->submit(window(), logical, foregroundPixels, img, src, dst);
-                };
+            auto layer=static_cast<V10Layer*>(background->firstChild());
+            bool retained=false;
+            QRect region=dynamicRegion;
+            const bool discoverV10=width()<height() &&
+                m_engine->state().value("modal").toString()==QStringLiteral("discover");
+            const bool enabled=discoverV10 && v10Enabled();
+            V10Frame frame;
+            QElapsedTimer v10Clock;
+            if (discoverV10) v10Clock.start();
+            if (enabled && frame.split(m_engine->hudDynamicCommands(),foregroundPixels,logical,
+                    [&](const QString &key){ return m_engine->host.image(key).cacheKey(); })) {
+                const bool entering=!layer;
+                if (entering) {
+                    layer=new V10Layer;
+                    background->appendChildNode(layer);
+                }
+                retained=layer->sync(frame,window(),[&](QPainter *p,const QJsonArray &ops){
+                    paintCommands(p,ops);
+                });
+                if (retained) {
+                    const QRect full(QPoint(),foregroundPixels);
+                    if (entering || fgResized || layer->fixedImages!=frame.fixedImages) {
+                        region=full;
+                    } else {
+                        const double scale=height()/1080.;
+                        const auto diff=RhineRender::hudDirtyRect(layer->fixed,frame.fixed,
+                                                                  QSizeF(width()/scale,1080));
+                        if (diff.equal) region=QRect();
+                        else {
+                            const auto local=hudItemRegion(diff.rect,scale,width(),height());
+                            region=pixelRegion(local.rect,diff.full || local.full,foregroundPixels);
+                        }
+                    }
+                    layer->fixed=frame.fixed;
+                    layer->fixedImages=frame.fixedImages;
+                    paintLayer(foreground,region,frame.fixed,false,foregroundPixels);
+                }
+            }
+            if (!retained) {
+                if (layer) {
+                    background->removeChildNode(layer);
+                    delete layer;
+                    layer=nullptr;
+                    region=QRect(QPoint(),foregroundPixels);
+                }
+                paintLayer(foreground,region,m_engine->hudDynamicCommands(),false,foregroundPixels);
+            }
+#ifdef RHINE_ANDROID_DIAG
+            if (discoverV10) {
+                const qint64 ns=v10Clock.nsecsElapsed();
+                static thread_local int last=-1, count=0;
+                static thread_local qint64 total=0, maximum=0, fg=0;
+                const int mode=retained?1:(enabled?2:0);
+                if (last!=mode) {
+                    qInfo("RMD_V10 mode=%d (0=V8 1=retained 2=fallback)",mode);
+                    last=mode; count=0; total=maximum=fg=0;
+                }
+                total+=ns; maximum=qMax(maximum,ns); fg+=qint64(region.width())*region.height();
+                if (++count==60) {
+                    const double canvas=60.*foregroundPixels.width()*foregroundPixels.height();
+                    qInfo("RMD_V10 mode=%d frames=60 cpuMs=%.3f peakMs=%.3f hits=%d builds=%d tilePixelsPct=%.2f fgPixelsPct=%.2f",
+                          mode,total/60e6,maximum/1e6,layer?layer->hits:0,layer?layer->builds:0,
+                          layer?100.*layer->texels/canvas:0.,100.*fg/canvas);
+                    count=0;total=maximum=fg=0;
+                    if (layer) {layer->hits=layer->builds=0;layer->texels=0;}
+                }
             }
 #endif
+#else
             paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands(), false, foregroundPixels);
-#ifdef Q_OS_ANDROID
-            Glyphs::discoverSubmit = {};
-            if (refreshRail && rail) rail->finish();
 #endif
 #ifdef RHINE_ANDROID_DIAG
             static thread_local int samples = 0;

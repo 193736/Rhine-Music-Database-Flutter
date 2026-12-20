@@ -1,5 +1,4 @@
 #pragma once
-#include <functional>
 #include <QCache>
 #include <QHash>
 #include <QPair>
@@ -20,10 +19,6 @@
 class Glyphs : public QObject {
     Q_OBJECT
   public:
-#ifdef Q_OS_ANDROID
-    // Render-thread only, scoped to one foreground paint.
-    inline static thread_local std::function<bool(const QImage &, QRect, QRect)> discoverSubmit;
-#endif
     explicit Glyphs(const QString &root);
     struct RegisteredFonts {
         QString root;
