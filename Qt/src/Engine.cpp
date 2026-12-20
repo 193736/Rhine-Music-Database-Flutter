@@ -7,6 +7,7 @@
 #include "Engine.h"
 #ifdef Q_OS_ANDROID
 #include "AndroidWindow.h"
+#include "RmdV13.h"
 #endif
 #include "AppStorage.h"
 #include "ArchiveKeyboard.h"
@@ -361,7 +362,7 @@ constexpr bool useCommentHitModel = true;
 constexpr bool useCommentHitModel = false;
 #endif
 #if defined(Q_OS_ANDROID)
-constexpr bool useFastSceneCompare = false;
+constexpr bool useFastSceneCompare = true;
 #else
 constexpr bool useFastSceneCompare = false;
 #endif
@@ -1112,6 +1113,15 @@ void Engine::tick() {
                   rmdTouchNs ? double(enterNs - rmdTouchNs) / 1e6 : -1.);
     }
 #endif
+    // Sample scheduled wakeups only. Input restarts and cold resumes are unrelated.
+    if (rmd13Armed && rmdDueNs && !rmdWakeNs && enterNs>=rmdDueNs &&
+        enterNs-rmdDueNs<4000000) {
+        const qint64 late=qMin<qint64>(enterNs-rmdDueNs, 1500000);
+        rmd13LateNs=(7*rmd13LateNs+late)/8;
+    } else {
+        rmd13LateNs=0;
+    }
+    rmd13Armed=false;
     rmdWakeNs = rmdDueNs = 0;
 #endif
     // 详情淡入宽限期：用真实墙钟（clock.elapsed）判定，必须在 tick() 层。
@@ -1271,9 +1281,18 @@ void Engine::tick() {
         // Qt 6.8 的 qBound 有两个混合类型重载；这里统一到 qint64，避开模板歧义。
         const qint64 rmdIntervalMs = std::clamp<qint64>((rmdNextNs - done + 500000) / 1000000, 1, 100);
         intervalMs = int(rmdIntervalMs);
+        // Keep the absolute phase. Compensate at most 0.75 ms of timer lateness,
+        // never run catch-up ticks, never change the display target.
+        if ((RmdV13::mask() & 1) && m_width<m_height && app->hud.modal=="discover" &&
+            !hudTransition && period<=10000000 && rmdNextNs-done>1000000) {
+            const auto advance=qMin<qint64>(rmd13LateNs,750000);
+            intervalMs=int(std::clamp<qint64>((rmdNextNs-done-advance+500000)/1000000,1,100));
+            rmd13Armed=true;
+        }
 #ifdef RHINE_ANDROID_DIAG
         if (now - rmdLastRateLog >= 1000) {
             rmdLastRateLog = now;
+            qInfo("RMD_V13 mask=%d timerArmed=%d lateUs=%d",RmdV13::mask(),int(rmd13Armed),int(rmd13LateNs/1000));
             qInfo("RMD_RATE qtHz=%.2f targetHz=%.2f stepMs=%.3f timerMs=%d",
                   1e9 / double(displayPeriodNs), 1e9 / double(period), double(stepNs)/1e6, intervalMs);
         }
@@ -3061,12 +3080,25 @@ void Engine::step(double time) {
     const auto layers = layeredEnabled
                             ? RhineRender::hudSplitLayers(commands, app->hud.staticCommandCount())
                             : RhineRender::HudLayerSplit();
+    // Only RhineSurface (A) computes damage against the consumed frame.
+    // Supply conservative full damage to any secondary observer.
+    auto compareHud = [&](const QJsonArray &before,const QJsonArray &after) {
+#ifdef Q_OS_ANDROID
+        if ((RmdV13::mask() & 2) && compact && app->hud.modal=="discover") {
+            RhineRender::HudDirtyResult result;
+            result.equal = (before==after);
+            result.full = !result.equal;
+            return result;
+        }
+#endif
+        return RhineRender::hudDirtyRect(before,after,stageSize);
+    };
     const bool wasHudLayered = m_hudLayered;
     if (layers.layered) {
         const auto staticDirty =
-            RhineRender::hudDirtyRect(m_hudStaticCommands, layers.staticCommands, stageSize);
+            compareHud(m_hudStaticCommands, layers.staticCommands);
         const auto dirty =
-            RhineRender::hudDirtyRect(m_hudDynamicCommands, layers.dynamicCommands, stageSize);
+            compareHud(m_hudDynamicCommands, layers.dynamicCommands);
         m_hudStaticChanged = !staticDirty.equal;
         m_hudDynamicChanged = !dirty.equal;
         hudChanged = m_hudStaticChanged || m_hudDynamicChanged;
@@ -3090,7 +3122,7 @@ void Engine::step(double time) {
             hudChanged = true;
         }
     } else {
-        const auto dirty = RhineRender::hudDirtyRect(m_commands, commands, stageSize);
+        const auto dirty = compareHud(m_commands, commands);
         hudChanged = !dirty.equal;
         m_hudStaticChanged = false;
         m_hudDynamicChanged = hudChanged;
@@ -3173,7 +3205,14 @@ void Engine::step(double time) {
         }
     }
     RMD_V4_SCOPE(v5State, StateExport);
+#ifdef Q_OS_ANDROID
+    // Preserve QVariant semantics when the source changes. Reuse the implicitly
+    // shared map on pure motion frames with an identical HUD state.
+    const auto state = hudState == m_exportedHudState ? m_state : hudState.toVariantMap();
+    m_exportedHudState = hudState;
+#else
     auto state = object["state"].toObject().toVariantMap();
+#endif
     if (state != m_state) {
         m_state = state;
         const auto loginMethod = m_state.value("loginMethod").toString();

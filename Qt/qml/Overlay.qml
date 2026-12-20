@@ -180,9 +180,9 @@ Item {
         opacity: rhine.state.playerModeProgress || 0
         visible: overlay.compactLayout && rhine.state.modal === "" && (rhine.state.playerModeProgress || 0) > 0.001
     }
-    Hud {
+    RhineHudRoute {
         anchors.fill: parent
-        engine: rhine
+        backend: rhine
     }
     // 透明 QML 输入层使用原舞台坐标；可见画面由同一份字形和材质绘制。
     MouseArea {

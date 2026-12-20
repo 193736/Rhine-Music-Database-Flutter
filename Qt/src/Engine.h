@@ -551,6 +551,10 @@ class Engine : public QObject {
     void submitTextureAdmission(const QString &musicKey);
     Glyphs m_glyphs;
     QTimer timer, mediaTimer;
+#ifdef Q_OS_ANDROID
+    qint64 rmd13LateNs = 0;
+    bool rmd13Armed = false;
+#endif
     qint64 rmdWakeNs = 0, rmdDueNs = 0, rmdNextNs = 0;
     qint64 rmdTouchNs = 0, rmdLastRateLog = -2000;
     bool m_started = false;
@@ -597,6 +601,9 @@ class Engine : public QObject {
     double m_width = 1280;
     double m_height = 720;
     QVariantMap m_state;
+#ifdef Q_OS_ANDROID
+    QJsonObject m_exportedHudState;
+#endif
     QVariantList m_hits;
     CommentHitModel m_commentHitModel;
     QJsonArray m_commentHitJson;
