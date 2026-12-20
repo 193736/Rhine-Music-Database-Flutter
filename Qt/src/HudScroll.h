@@ -6,6 +6,27 @@
 #include <cmath>
 #include <optional>
 
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+#include <sys/system_properties.h>
+#endif
+namespace HudScroll {
+// 1 = input, 2 = retained rails, 4 = vertical coast. Non-Android uses stock behavior.
+inline int discoverV11Mask() {
+#ifdef Q_OS_ANDROID
+#ifdef RHINE_ANDROID_DIAG
+    char value[PROP_VALUE_MAX]={};
+    __system_property_get("debug.rhine.hud10",value);
+    if (value[0]=='0') return 0;
+    if (__system_property_get("debug.rhine.hud11",value)==1 && value[0]>='0' && value[0]<='7')
+        return value[0]-'0';
+#endif
+    return 7;
+#else
+    return 0;
+#endif
+}
+}
+
 /** 各面板共用的连续像素滚动与轨道计算 */
 namespace HudScroll {
 constexpr double DefaultWheelStep = 60.;
@@ -16,6 +37,7 @@ struct Flick {
     double velocity;
     double start;
     double duration;
+    bool smoothCoast = false;
 
     static std::optional<Flick> begin(double offset, double maximum, double velocity, double time) {
         constexpr double MaximumSpeed = 2300.;
@@ -34,6 +56,11 @@ struct Flick {
 
     double sample(double time) const {
         const double elapsed = std::clamp(time - start, 0., duration);
+        if (smoothCoast && duration > 0.) {
+            const double u = elapsed / duration;
+            // v(t) = v0 * (1-u)^2. Both velocity and deceleration reach zero.
+            return offset + velocity * elapsed * (1. - u + u*u/3.);
+        }
         return offset + velocity * elapsed * (1. - elapsed / (2. * duration));
     }
 

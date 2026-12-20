@@ -787,6 +787,8 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
     auto separator = ink;
     separator[3] = .3;
     const QRectF hitClip{0, 130, 393, std::max(0., c.interactionBottom() - 130)};
+    const bool wholeRail = (HudScroll::discoverV11Mask() & 2) != 0;
+    const double margin = wholeRail ? 84. : 1.;
     const QRectF railViewport{20, 130, 353, std::max(0., c.contentBottom - 130)};
     m_discoverSwipeZones = {};
 
@@ -902,14 +904,15 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
         setMaximum(section.id, std::max(0., contentWidth - railViewport.width()));
         const double offset = horizontal(section.id);
         const QRectF clip{20, y, 353, cardHeight};
-        if (discoverViewportOptimization && (clip.bottom() + 1. < railViewport.top() ||
-                                             clip.top() - 1. > railViewport.bottom())) {
+        if (discoverViewportOptimization && (clip.bottom() + margin < railViewport.top() ||
+                                             clip.top() - margin > railViewport.bottom())) {
             y += cardHeight + 18.;
             continue;
         }
         const int first = discoverViewportOptimization
                               ? std::max(0, int(std::floor(offset / stride)) - 1) : 0;
         c.save();
+        c.v11WholeRail = wholeRail;
         c.clip(railViewport);
         for (int position = first; position < section.entries.size(); ++position) {
             const auto &entry = section.entries.at(position);
@@ -963,6 +966,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
             }
         }
         c.restore();
+        c.v11WholeRail = false;
         zone(section.id, clip);
         y += cardHeight + 18;
     }

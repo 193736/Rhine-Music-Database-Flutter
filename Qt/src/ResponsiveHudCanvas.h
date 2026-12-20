@@ -27,6 +27,7 @@ class ResponsiveHudCanvas {
     QVector<HudGlassSurface> glassSurfaces;
     double height;
     double unit;
+    bool v11WholeRail = false;
     double contentBottom = 693;
     void setInteractionBottom(double value) {
         m_interactionBottom = value;

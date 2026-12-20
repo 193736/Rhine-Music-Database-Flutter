@@ -16,6 +16,7 @@
 #include <QtMath>
 #endif
 #ifdef Q_OS_ANDROID
+#include "HudScroll.h"
 #include "render/HudDirtyRect.h"
 #include <QSGClipNode>
 #include <QSGGeometry>
@@ -34,13 +35,15 @@ bool v10Enabled() {
     return true;
 }
 struct V10Band {
+    bool warm = false;
     QJsonArray ops;
     QList<qint64> images;
     QRectF rect;
     QSize size;
 };
 struct V10Frame {
-    QList<V10Band> bands;
+    QList<V10Band> bands, nearby;
+    bool cacheRails = (HudScroll::discoverV11Mask() & 2) != 0;
     QJsonArray fixed;
     QList<qint64> fixedImages;
     QRectF viewport;
@@ -119,12 +122,16 @@ struct V10Frame {
             if (pixels>6000000 || b.size.width()>4096 || b.size.height()>4096) return false;
             b.rect=QRectF(0,(origin+low)*k,b.size.width()*logical.width()/grid.width(),
                           b.size.height()*logical.height()/grid.height());
-            if (!b.rect.intersects(viewport)) continue;
+            b.warm = !b.rect.intersects(viewport);
+            if (b.warm && !(rail && cacheRails)) continue;
             if (rail) b.ops.prepend(QJsonArray{"clip",20,low,353,high-low});
             b.ops.prepend(QJsonArray{"translate",0,-low});
-            bands.append(b);
+            if (b.warm) nearby.append(b);
+            else bands.append(b);
         }
         if (bands.isEmpty() || i>=a.size()-1 || op(i)!="restore") return false;
+        // Visible content always wins. At most one speculative raster per sync.
+        if (cacheRails) bands.append(nearby);
         fixed.append(a.at(0)); fixed.append(a.at(1));
         int balance=1;
         for (++i;i<a.size();++i) {
@@ -145,6 +152,25 @@ struct V10Layer final : QSGClipNode {
     QJsonArray fixed;
     QList<qint64> fixedImages;
     double sx=0,sy=0;
+    // Detached nodes are exclusively owned here, never by the GUI thread.
+    QList<V10Tile*> reserveTiles;
+    int reverseHits=0, prebuilt=0, deferred=0;
+    void clearReserve() {
+        while (!reserveTiles.isEmpty()) delete reserveTiles.takeLast();
+    }
+    ~V10Layer() override { clearReserve(); }
+    void park(V10Tile *node) {
+        reserveTiles.prepend(node);
+        qint64 px=0;
+        for (int i=0;i<reserveTiles.size();++i) {
+            const auto size=reserveTiles.at(i)->key.size;
+            px+=qint64(size.width())*size.height();
+            if (i>=6 || px>1800000) {
+                while (reserveTiles.size()>i) delete reserveTiles.takeLast();
+                break;
+            }
+        }
+    }
     int hits=0,builds=0;
     qint64 texels=0;
     template<class Paint>
@@ -159,6 +185,11 @@ struct V10Layer final : QSGClipNode {
             QSGGeometry::updateRectGeometry(geometry(),f.viewport);
             markDirty(QSGNode::DirtyGeometry);
         }
+        const bool sameScale=sx==f.sx && sy==f.sy;
+        if (!f.cacheRails || !sameScale) clearReserve();
+        bool rasterized=false;
+        QElapsedTimer budget;
+        if (f.cacheRails) budget.start();
         QList<V10Tile*> old, next;
         for (auto n=firstChild();n;n=n->nextSibling()) old.append(static_cast<V10Tile*>(n));
         for (const auto &b:f.bands) {
@@ -170,6 +201,22 @@ struct V10Layer final : QSGClipNode {
                         tile=old.takeAt(j); ++hits; break;
                     }
                 }
+            }
+            if (!tile && f.cacheRails) {
+                for (int j=0;j<reserveTiles.size();++j) {
+                    const auto &key=reserveTiles.at(j)->key;
+                    if (key.size==b.size && key.images==b.images && key.ops==b.ops) {
+                        tile=reserveTiles.takeAt(j);
+                        appendChildNode(tile);
+                        ++hits; ++reverseHits;
+                        break;
+                    }
+                }
+            }
+            if (!tile && b.warm && (rasterized || budget.nsecsElapsed()>1200000 ||
+                    qint64(b.size.width())*b.size.height()>560000)) {
+                ++deferred;
+                continue;
             }
             if (!tile) {
                 QImage img(b.size,QImage::Format_ARGB32_Premultiplied);
@@ -189,12 +236,18 @@ struct V10Layer final : QSGClipNode {
                 tile->setOwnsTexture(true);
                 tile->setFiltering(QSGTexture::Linear);
                 appendChildNode(tile);
+                rasterized=true;
+                if (b.warm) ++prebuilt;
                 ++builds; texels+=qint64(img.width())*img.height();
             }
             if (tile->rect()!=b.rect) tile->setRect(b.rect);
             next.append(tile);
         }
-        for (auto n:old) { removeChildNode(n); delete n; }
+        for (auto n:old) {
+            removeChildNode(n);
+            if (f.cacheRails && sameScale) park(n);
+            else delete n;
+        }
         auto cursor=firstChild();
         for (auto n:next) {
             if (n!=cursor) { removeChildNode(n); insertChildNodeBefore(n,cursor); }
@@ -640,9 +693,14 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                 static thread_local int last=-1, count=0;
                 static thread_local qint64 total=0, maximum=0, fg=0;
                 const int mode=retained?1:(enabled?2:0);
-                if (last!=mode) {
+                const int sampleKey=mode+10*HudScroll::discoverV11Mask();
+                if (last!=sampleKey) {
                     qInfo("RMD_V10 mode=%d (0=V8 1=retained 2=fallback)",mode);
-                    last=mode; count=0; total=maximum=fg=0;
+                    last=sampleKey; count=0; total=maximum=fg=0;
+                    if (layer) {
+                        layer->hits=layer->builds=0; layer->texels=0;
+                        layer->reverseHits=layer->prebuilt=layer->deferred=0;
+                    }
                 }
                 total+=ns; maximum=qMax(maximum,ns); fg+=qint64(region.width())*region.height();
                 if (++count==60) {
@@ -650,6 +708,12 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                     qInfo("RMD_V10 mode=%d frames=60 cpuMs=%.3f peakMs=%.3f hits=%d builds=%d tilePixelsPct=%.2f fgPixelsPct=%.2f",
                           mode,total/60e6,maximum/1e6,layer?layer->hits:0,layer?layer->builds:0,
                           layer?100.*layer->texels/canvas:0.,100.*fg/canvas);
+                    if (layer) {
+                        qInfo("RMD_V11 mask=%d reserve=%d reused=%d prebuilt=%d deferred=%d",
+                              HudScroll::discoverV11Mask(),int(layer->reserveTiles.size()),
+                              layer->reverseHits,layer->prebuilt,layer->deferred);
+                        layer->reverseHits=layer->prebuilt=layer->deferred=0;
+                    }
                     count=0;total=maximum=fg=0;
                     if (layer) {layer->hits=layer->builds=0;layer->texels=0;}
                 }

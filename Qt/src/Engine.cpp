@@ -3,6 +3,7 @@
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 #include <ctime>
 #endif
+#include "HudScroll.h"
 #include "Engine.h"
 #ifdef Q_OS_ANDROID
 #include "AndroidWindow.h"
@@ -1788,6 +1789,25 @@ void Engine::flickSettings(double stageVelocity) {
     if (app->hud.flickSettings(stageVelocity)) {
         wake();
     }
+}
+
+int Engine::discoverV11Options() const {
+    return HudScroll::discoverV11Mask();
+}
+
+void Engine::firstDiscoverDrag(double stageDistance) {
+    app->hud.dragCompactScroll(stageDistance, QString());
+    wake(WakeSource::HudInput);
+    // Expedite just the first delta. Keep the normal pacing for subsequent moves.
+    if (m_started && m_visible && timer.isActive() && timer.remainingTime()>0 && frameIntervalMs()<=0) {
+        timer.start(0);
+#ifdef Q_OS_ANDROID
+        rmdDueNs=clock.nsecsElapsed();
+#endif
+    }
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    qInfo("RMD_V11 dragStart delta=%.2f mask=%d",stageDistance,discoverV11Options());
+#endif
 }
 
 bool Engine::stopCompactFlick() {

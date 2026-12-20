@@ -89,13 +89,13 @@ QPair<int, int> ResponsiveHudCanvas::visibleRows(double top, double stride, int 
     return {first, last};
 }
 void ResponsiveHudCanvas::fill(QRectF r, QJsonArray c) {
-    if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
+    if (!v11WholeRail && m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
         return;
     }
     commands.append(QJsonArray{"fill", c, r.x(), r.y(), r.width(), r.height()});
 }
 void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
-    if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
+    if (!v11WholeRail && m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
         return;
     }
     commands.append(QJsonArray{"fill-path", roundedRectPath(r, radius), c});
@@ -175,7 +175,7 @@ QString ResponsiveHudCanvas::fitText(QString v, double size, double width, const
 }
 void ResponsiveHudCanvas::text(QString v, double x, double y, double size, double width, QString weight,
                                QJsonArray c) {
-    if ((m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
+    if ((!v11WholeRail && m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
         return;
     }
     commands.append(QJsonArray{"text", fitText(std::move(v), size, width, weight), x, y, size, weight, 0,
@@ -183,7 +183,7 @@ void ResponsiveHudCanvas::text(QString v, double x, double y, double size, doubl
 }
 void ResponsiveHudCanvas::blurText(QString v, double x, double y, double size, double width, QString weight,
                                    QJsonArray c, double radius) {
-    if ((m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
+    if ((!v11WholeRail && m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
         return;
     }
     if (m_glyphs.width(v, size, weight) > width) {
@@ -281,12 +281,12 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
     commands.append(QJsonArray{"restore"});
 }
 void ResponsiveHudCanvas::image(QString key, QRectF r) {
-    if (!key.isEmpty() && (!m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
+    if (!key.isEmpty() && (v11WholeRail || !m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
         commands.append(QJsonArray{"image", key, r.x(), r.y(), r.width(), r.height()});
     }
 }
 void ResponsiveHudCanvas::roundedImage(QString key, QRectF r, double radius) {
-    if (!key.isEmpty() && (!m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
+    if (!key.isEmpty() && (v11WholeRail || !m_content || (r.bottom() > m_clipTop && r.top() < contentBottom))) {
         commands.append(QJsonArray{"rounded-image", key, r.x(), r.y(), r.width(), r.height(), radius});
     }
 }

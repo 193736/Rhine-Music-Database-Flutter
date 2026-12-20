@@ -836,7 +836,17 @@ bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discov
     }
     const double offset = scrollOffset(discoverRail);
     const double maximum = scrollMaximum(discoverRail);
-    if (const auto curve = HudScroll::Flick::begin(offset, maximum, stageVelocity / m_unit, m_time)) {
+    if (auto curve = HudScroll::Flick::begin(offset, maximum, stageVelocity / m_unit, m_time)) {
+        if (discoverRail.isEmpty() && m_discover && (HudScroll::discoverV11Mask() & 4)) {
+            // The old curve travels v0*T/2. This one travels v0*T'/3.
+            // Keep the speed cap, lengthen the tail and add at most 8% travel.
+            curve->duration = std::min(1.18, curve->duration * 1.62);
+            curve->smoothCoast = true;
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+            qInfo("RMD_V11 coast v=%.1f durationMs=%.1f y=%.2f max=%.2f",
+                  curve->velocity,curve->duration*1000.,offset,maximum);
+#endif
+        }
         m_scrollFlick = ScrollFlick{*curve, discoverRail};
         return true;
     }
@@ -858,6 +868,11 @@ double ResponsiveHudLayout::advanceFlick() {
         scroll(distance * m_unit, flick.discoverRail);
     }
     if (flick.curve.finished(m_time, next, maximum)) {
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+        if (flick.curve.smoothCoast)
+            qInfo("RMD_V11 coastEnd elapsedMs=%.1f edge=%d y=%.2f",
+                  (m_time-flick.curve.start)*1000.,int(next<=0. || next>=maximum),scrollOffset(flick.discoverRail));
+#endif
         stopFlick();
     }
     return vertical ? distance : 0.;

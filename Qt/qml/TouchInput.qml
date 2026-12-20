@@ -311,6 +311,10 @@ Item {
         readonly property real playerTop: player ? player.y * root.stage.stageScale : root.height
 
         property bool gestureActive: false
+        property int v11Options: 0
+        property bool v11First: false
+        property real v11Distance: 0
+        property real v11Time: 0
         property bool archiveGesture: false
         property real originX: 0
         property real originY: 0
@@ -365,6 +369,11 @@ Item {
                 mouse.accepted = false;
                 return;
             }
+            v11Options = discover && Qt.platform.os === "android" &&
+                typeof root.backend.discoverV11Options === "function" ? root.backend.discoverV11Options() : 0;
+            v11First = (v11Options & 1) !== 0;
+            v11Distance = 0;
+            v11Time = 0;
             const stoppedFlick = root.backend.stopCompactFlick();
             gestureActive = true;
             archiveGesture = archive;
@@ -395,7 +404,9 @@ Item {
                 if (dx > 6) {
                     pressedAction = "";
                 }
-                if ((discover ? Math.max(dx, dy) : dy) <= 6) {
+                // Keep the original slop for taps with diagonal jitter and for horizontal rails.
+                const slop = v11First && dy > 1.6 * dx ? 4 : 6;
+                if ((discover ? Math.max(dx, dy) : dy) <= slop) {
                     return;
                 }
                 axisLock = dx > dy && scrollGroup !== "" ? "x" : "y";
@@ -412,9 +423,23 @@ Item {
             const elapsed = Math.max(8, now - lastMoveMs);
             const sample = distance * 1000 / elapsed;
             // 反向拖动立即采用新方向；连续同向采样对短时抖动做平滑。
-            velocity = sample * velocity <= 0 || elapsed > 90 ? sample : .65 * sample + .35 * velocity;
+            if ((v11Options & 4) !== 0 && !horizontal) {
+                // Weight by elapsed time so a burst of queued events does not dominate release speed.
+                const dt = Math.max(1, now - lastMoveMs);
+                const keep = dt > 75 || distance * v11Distance < 0 ? 0 : Math.exp(-dt / 30);
+                v11Distance = keep * v11Distance + distance;
+                v11Time = keep * v11Time + dt;
+                velocity = v11Distance * 1000 / Math.max(8, v11Time);
+            } else {
+                velocity = sample * velocity <= 0 || elapsed > 90 ? sample : .65 * sample + .35 * velocity;
+            }
             lastMoveMs = now;
-            root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
+            if (v11First && !horizontal) {
+                v11First = false;
+                root.backend.firstDiscoverDrag(distance);
+            } else {
+                root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
+            }
         }
 
         onReleased: finishGesture(visible)

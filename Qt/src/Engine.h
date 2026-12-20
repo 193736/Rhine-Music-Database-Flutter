@@ -183,6 +183,8 @@ class Engine : public QObject {
     Q_INVOKABLE bool stopSettingsFlick();
     Q_INVOKABLE void dragSettings(double stageDistance);
     Q_INVOKABLE void flickSettings(double stageVelocity);
+    Q_INVOKABLE int discoverV11Options() const;
+    Q_INVOKABLE void firstDiscoverDrag(double stageDistance);
     Q_INVOKABLE bool stopCompactFlick();
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
