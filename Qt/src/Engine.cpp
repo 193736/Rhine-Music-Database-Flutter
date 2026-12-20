@@ -361,7 +361,7 @@ constexpr bool useCommentHitModel = true;
 constexpr bool useCommentHitModel = false;
 #endif
 #if defined(Q_OS_ANDROID)
-constexpr bool useFastSceneCompare = false;
+constexpr bool useFastSceneCompare = true;
 #else
 constexpr bool useFastSceneCompare = false;
 #endif
@@ -3173,7 +3173,14 @@ void Engine::step(double time) {
         }
     }
     RMD_V4_SCOPE(v5State, StateExport);
+#ifdef Q_OS_ANDROID
+    // Preserve QVariant semantics when the source changes. Reuse the implicitly
+    // shared map on pure motion frames with an identical HUD state.
+    const auto state = hudState == m_exportedHudState ? m_state : hudState.toVariantMap();
+    m_exportedHudState = hudState;
+#else
     auto state = object["state"].toObject().toVariantMap();
+#endif
     if (state != m_state) {
         m_state = state;
         const auto loginMethod = m_state.value("loginMethod").toString();

@@ -597,6 +597,9 @@ class Engine : public QObject {
     double m_width = 1280;
     double m_height = 720;
     QVariantMap m_state;
+#ifdef Q_OS_ANDROID
+    QJsonObject m_exportedHudState;
+#endif
     QVariantList m_hits;
     CommentHitModel m_commentHitModel;
     QJsonArray m_commentHitJson;
