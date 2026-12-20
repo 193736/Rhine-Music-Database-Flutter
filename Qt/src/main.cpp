@@ -27,6 +27,9 @@
 #include "FrameProfiler.h"
 #include "GraphicsBackend.h"
 #include "Hud.h"
+#ifdef Q_OS_ANDROID
+#include "RhineSurface.h"
+#endif
 #include "LyricsBackdrop.h"
 #include "PluginInstaller.h"
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
@@ -1039,6 +1042,11 @@ int main(int argc, char **argv) {
     QQmlApplicationEngine engine;
     qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
     qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
+#ifdef Q_OS_ANDROID
+    qmlRegisterType<RhineSurface>("Rhine.Native", 1, 0, "RhineSurface");
+#else
+    qmlRegisterType<Hud>("Rhine.Native", 1, 0, "RhineSurface");
+#endif
     qmlRegisterType<LyricsBackdrop>("Rhine.Native", 1, 0, "LyricsBackdrop");
     qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
     // 无边框

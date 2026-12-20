@@ -6,6 +6,10 @@ endif()
 include("${CMAKE_SOURCE_DIR}/cmake/CrashDiagnostics.cmake")
 target_sources(RhineMusicDatabase PRIVATE src/Gamepad.cpp src/Gamepad.h)
 set_target_properties(RhineMusicDatabase PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+if(ANDROID)
+    target_sources(RhineMusicDatabase PRIVATE src/RhineSurface.h src/RhineSurface.cpp src/RhineBands.h)
+endif()
+set_source_files_properties(qml/RhineHudRoute.qml PROPERTIES QT_RESOURCE_ALIAS RhineHudRoute.qml)
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
@@ -24,6 +28,7 @@ qt_add_qml_module(
     QML_FILES
     qml/Main.qml
     qml/Overlay.qml
+    qml/RhineHudRoute.qml
     qml/TouchInput.qml
     qml/LocalMusicDialogs.qml
     qml/PerformancePanel.qml

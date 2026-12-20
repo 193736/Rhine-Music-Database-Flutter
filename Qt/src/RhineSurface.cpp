@@ -1,0 +1,160 @@
+#include "RhineSurface.h"
+#include <QQuickWindow>
+#include <QElapsedTimer>
+#include <QSGSimpleTextureNode>
+#include <QSGTransformNode>
+#include <QPainter>
+#include <QtMath>
+#include "render/HudUploadTexture.h"
+#include "render/HudDirtyRect.h"
+#include "RhineBands.h"
+
+namespace {
+struct Plane final : QSGSimpleTextureNode {
+    QJsonArray previous;
+    QList<qint64> images;
+    QSizeF lastSize;
+    explicit Plane(QRhi *rhi) {
+        setTexture(new RhineRender::HudUploadTexture(rhi));
+        setOwnsTexture(true);
+        setFiltering(QSGTexture::Linear);
+    }
+    template<class Draw,class Lookup>
+    qint64 commit(const QJsonArray &ops, QSize grid, QSizeF size, Draw draw, Lookup image) {
+        const double stageScale=size.height()/1080.;
+        const double sx=grid.width()/size.width(), sy=grid.height()/size.height();
+        auto texture=static_cast<RhineRender::HudUploadTexture*>(this->texture());
+        QList<qint64> keys;
+        for (const auto &v:ops) {
+            auto c=v.toArray();
+            const auto op=c.at(0).toString();
+            if (op=="image" || op=="rounded-image") keys.append(image(c.at(1).toString()));
+        }
+        // Diff against the last frame actually consumed, never an intermediate GUI tick.
+        const QRect canvas(QPoint(),grid);
+        QRect area=canvas;
+        if (lastSize==size && texture->textureSize()==grid && keys==images) {
+            const auto d=RhineRender::hudDirtyRect(previous,ops,QSizeF(size.width()/stageScale,1080.));
+            if (d.equal) return 0;
+            if (!d.full && !d.rect.isEmpty()) {
+                QRectF r(d.rect.x()*stageScale,d.rect.y()*stageScale,
+                         d.rect.width()*stageScale,d.rect.height()*stageScale);
+                auto pad=r.adjusted(-2,-2,2,2);
+                const QRect part=QRectF(pad.x()*sx,pad.y()*sy,pad.width()*sx,pad.height()*sy)
+                                      .toAlignedRect().intersected(canvas);
+                if (!part.isEmpty()) area=part;
+            }
+        }
+        texture->paintRegion(grid,area,[&](QPainter &p){
+            p.scale(sx*stageScale,sy*stageScale);
+            draw(&p,ops);
+        });
+        setRect(QRectF(QPointF(),size));
+        setSourceRect(QRectF(QPointF(),QSizeF(grid)));
+        markDirty(QSGNode::DirtyMaterial);
+        previous=ops; images=keys; lastSize=size;
+        return qint64(area.width())*area.height();
+    }
+};
+struct SurfaceRoot final : QSGTransformNode {
+    Plane *back=nullptr,*front=nullptr;
+    V10Layer *rails=nullptr;
+    bool layered;
+    int count=0;
+    qint64 elapsed=0,peak=0,pixels=0;
+    explicit SurfaceRoot(QRhi *rhi,bool split):layered(split) {
+        if (split) {back=new Plane(rhi);appendChildNode(back);}
+        front=new Plane(rhi);appendChildNode(front);
+    }
+    void dropRails() {
+        if (rails) {removeChildNode(rails); delete rails; rails=nullptr;}
+    }
+};
+}
+RhineSurface::RhineSurface(QQuickItem *p):QQuickItem(p) {setFlag(ItemHasContents);}
+void RhineSurface::setEngine(Engine *e) {
+    if (m_engine==e) return;
+    if (m_engine) disconnect(m_engine.data(),nullptr,this,nullptr);
+    m_engine=e;
+    if (e) connect(e,&Engine::hudUpdated,this,&RhineSurface::invalidate);
+    m_reset=true;
+    emit engineChanged();
+    invalidate();
+}
+void RhineSurface::invalidate() {
+    // Host owns a mutable image cache. Snapshot shared QImage handles on the GUI thread.
+    QHash<QString,QImage> next;
+    if (auto e=engine()) {
+        for (const auto &value:e->commands()) {
+            const auto op=value.toArray();
+            const auto tag=op.at(0).toString();
+            if (tag=="image" || tag=="rounded-image") {
+                const auto key=op.at(1).toString();
+                if (!next.contains(key)) next.insert(key,e->host.image(key));
+            }
+        }
+    }
+    m_images.swap(next);
+    update();
+    if (window()) window()->update();
+}
+void RhineSurface::geometryChange(const QRectF &a,const QRectF &b) {
+    QQuickItem::geometryChange(a,b);
+    if (a.size()!=b.size()) invalidate();
+}
+QSGNode *RhineSurface::updatePaintNode(QSGNode *old,UpdatePaintNodeData *) {
+    auto e=engine();
+    auto win=window();
+    auto rhi=win?win->rhi():nullptr;
+    const QSizeF logical(width(),height());
+    if (!rhi || !e || logical.isEmpty()) {delete old;return nullptr;}
+    QElapsedTimer timer;
+    timer.start();
+    const bool split=e->hudLayered();
+    auto root=static_cast<SurfaceRoot*>(old);
+    if (!root || m_reset || root->layered!=split) {
+        delete root;
+        root=new SurfaceRoot(rhi,split);
+        m_reset=false;
+    }
+    const int pct=qEnvironmentVariableIntValue("RHINE_HUD_TEXTURE_SCALE");
+    auto grid=[&](double base){
+        const double factor=win->effectiveDevicePixelRatio()*(pct>=50 && pct<=100?pct*.01:base);
+        return QSize(qMax(1,qRound(width()*factor)),qMax(1,qRound(height()*factor)));
+    };
+    auto getImage=[&](const QString &key){return m_images.value(key).cacheKey();};
+    auto draw=[&](QPainter *p,const QJsonArray &ops){
+        e->glyphs()->commands(*p,ops,[this](QString key){return m_images.value(key);},true);
+    };
+    const QSize frontGrid=grid(split?.64:.80);
+    if (split) root->pixels+=root->back->commit(e->hudStaticCommands(),grid(.80),logical,draw,getImage);
+    const auto &commands=split?e->hudDynamicCommands():e->commands();
+    V10Frame frame;
+    bool retained=false;
+    if (split && width()<height() && e->state().value("modal").toString()=="discover" &&
+        v10Enabled() && frame.split(commands,frontGrid,logical,getImage)) {
+        if (!root->rails) {
+            root->rails=new V10Layer;
+            root->insertChildNodeBefore(root->rails,root->front);
+        }
+        retained=root->rails->sync(frame,win,draw);
+    }
+    if (!retained) root->dropRails();
+    root->pixels+=root->front->commit(retained?frame.fixed:commands,frontGrid,logical,draw,getImage);
+#ifdef RHINE_ANDROID_DIAG
+    const auto ns=timer.nsecsElapsed();
+    root->elapsed+=ns; root->peak=qMax(root->peak,ns);
+    if (++root->count==60) {
+        auto r=root->rails;
+        qInfo("RMD_V12 surface frames=60 layered=%d rails=%d cpuMs=%.3f peakMs=%.3f pixels=%.0f hits=%d builds=%d",
+              int(split),int(retained),root->elapsed/60e6,root->peak/1e6,
+              (root->pixels+(r?r->texels:0))/60.,r?r->hits:0,r?r->builds:0);
+        if (r) {
+            r->hits=r->builds=r->reverseHits=r->prebuilt=r->deferred=0;
+            r->texels=0;
+        }
+        root->count=0; root->elapsed=root->peak=root->pixels=0;
+    }
+#endif
+    return root;
+}
