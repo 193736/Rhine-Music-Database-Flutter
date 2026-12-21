@@ -342,7 +342,7 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         music.observe(frame["selected"].toInt());
     }
     if (hud.tab != "overview" && music.wantsSongDetails && frame["mode"] == "detail") {
-        music.sameAlbum();
+        music.sameAlbum(true);
     }
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double nacObserveEnd = double(nacTimer.nsecsElapsed()) / 1e6;

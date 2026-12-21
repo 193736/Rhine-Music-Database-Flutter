@@ -73,6 +73,12 @@
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QQmlApplicationEngine>
+#include "Rmd15.h"
+#include <QQmlContext>
+#include <QDir>
+#include <QFileInfo>
+#include <QSysInfo>
+#include <QCryptographicHash>
 #include <QQmlContext>
 #include <QQuickGraphicsConfiguration>
 #include <QQuickWindow>
@@ -1039,7 +1045,19 @@ int main(int argc, char **argv) {
             }
         });
     // 声明顺序决定析构顺序：QML 引擎必须晚于业务引擎，才能先销毁 QML 对象。
+#ifdef Q_OS_ANDROID
+    const bool enableDisk15 = Rmd15::mask() & 4;
+    const auto cacheRoot15 = AppStorage::cacheDirectory();
+    const auto qmlCache15 = cacheRoot15 + "/qml";
+    if (enableDisk15 && !cacheRoot15.isEmpty() && !qEnvironmentVariableIsSet("QML_DISK_CACHE_PATH") &&
+        QDir().mkpath(qmlCache15)) {
+        qputenv("QML_DISK_CACHE_PATH", qmlCache15.toUtf8());
+    }
+#endif
     QQmlApplicationEngine engine;
+#ifdef Q_OS_ANDROID
+    engine.rootContext()->setContextProperty("rhineDeferAndroidShow", enableDisk15);
+#endif
     qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
     qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
 #ifdef Q_OS_ANDROID
@@ -1279,6 +1297,25 @@ int main(int argc, char **argv) {
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
+#ifdef Q_OS_ANDROID
+    if (enableDisk15 && !cacheRoot15.isEmpty() &&
+        qEnvironmentVariableIntValue("QT_DISABLE_SHADER_DISK_CACHE")==0) {
+        const auto directory = cacheRoot15 + "/rhi-v15";
+        if (QDir().mkpath(directory)) {
+            // Qt additionally validates driver/device compatibility when loading the blob.
+            const auto identity = (QCoreApplication::applicationVersion() + "/" +
+                QString::fromLatin1(qVersion()) + "/" + QSysInfo::buildAbi()).toUtf8();
+            const auto key = QString::fromLatin1(QCryptographicHash::hash(identity,
+                QCryptographicHash::Sha256).toHex().left(16));
+            const auto file = directory + "/pipeline-" + key + ".bin";
+            const bool warm = QFileInfo(file).size()>0;
+            graphics.setAutomaticPipelineCache(false);
+            if (warm) graphics.setPipelineCacheLoadFile(file);
+            graphics.setPipelineCacheSaveFile(file);
+            qInfo()<<"RMD_V15 disk warmFile"<<warm<<"bytes"<<QFileInfo(file).size();
+        }
+    }
+#endif
 #ifdef Q_OS_WIN
     graphics.setAutomaticPipelineCache(false);
     const auto pipelineCache = AppStorage::cacheDirectory() + "/shaders/pipeline.cache";
@@ -1316,6 +1353,9 @@ int main(int argc, char **argv) {
     applyWindowsRoundedCorners(window);
 #endif
     backend->setWindow(window);
+#ifdef Q_OS_ANDROID
+    if (enableDisk15) window->show();
+#endif
 #if !defined(Q_OS_ANDROID) && \
     (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
     std::unique_ptr<DesktopTray> tray;

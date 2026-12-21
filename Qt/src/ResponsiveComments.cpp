@@ -1,4 +1,7 @@
 #include "ResponsiveHudLayout.h"
+#include "Rmd15.h"
+#include <QDebug>
+#include <QHash>
 #include <QJsonArray>
 #include <QStringList>
 #include <QVector>
@@ -68,51 +71,47 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
         return y + m_scroll + 20;
     }
 
-    for (const auto &value : items) {
-#ifdef Q_OS_ANDROID
-        const auto rowStart = c.commands.size();
-#endif
-        const auto item = value.toObject();
+    const auto layoutRow = [](ResponsiveHudCanvas &canvas, const QJsonObject &item, double y) {
         const auto id = item["id"].toString();
         const QRectF avatar{20, y, 30, 30};
         const auto avatarKey = item["avatarKey"].toString();
         if (!avatarKey.isEmpty()) {
-            c.image(avatarKey, avatar);
+            canvas.image(avatarKey, avatar);
         } else {
-            c.fill(avatar, c.raised);
-            c.border(avatar, c.line);
-            c.centered(item["nickname"].toString().left(1), 35, y + 16, 12, "demibold", c.ink);
+            canvas.fill(avatar, canvas.raised);
+            canvas.border(avatar, canvas.line);
+            canvas.centered(item["nickname"].toString().left(1), 35, y + 16, 12, "demibold", canvas.ink);
         }
-        c.text(item["nickname"].toString(), 58, y + 1, 13, 220, "demibold");
+        canvas.text(item["nickname"].toString(), 58, y + 1, 13, 220, "demibold");
         const auto time = item["timeLabel"].toString();
         if (!time.isEmpty()) {
-            c.rightText(time, 373, y + 3, 11, "regular", c.muted);
+            canvas.rightText(time, 373, y + 3, 11, "regular", canvas.muted);
         }
 
         const auto expanded = item["expanded"].toBool();
-        auto lines = c.wrap(item["content"].toString(), 315, 13);
+        auto lines = canvas.wrap(item["content"].toString(), 315, 13);
         const bool truncated = !expanded && lines.size() > 6;
         const int shown = truncated ? 6 : int(lines.size());
         double contentY = y + 24;
         for (int index = 0; index < shown; ++index) {
-            c.text(lines.at(index), 58, contentY, 13, 315);
+            canvas.text(lines.at(index), 58, contentY, 13, 315);
             contentY += 23;
         }
         double metaY = contentY + 5;
-        c.text(QStringLiteral("♥ ") + item["likedLabel"].toString(), 58, metaY, 12, 90, "regular",
-               c.muted);
+        canvas.text(QStringLiteral("♥ ") + item["likedLabel"].toString(), 58, metaY, 12, 90, "regular",
+               canvas.muted);
         const auto replyCount = item["replyCount"].toInt();
         const auto repliesExpanded = item["repliesExpanded"].toBool();
         if (replyCount > 0) {
             const auto label = repliesExpanded ? QStringLiteral("收起回复 ↑")
                                                : QString::number(replyCount) + QStringLiteral(" 条回复 ↓");
-            c.text(label, 152, metaY, 12, 130, "regular", c.muted);
-            c.hit({144, metaY - 12, 150, 44}, "comments:replies:" + id, label);
+            canvas.text(label, 152, metaY, 12, 130, "regular", canvas.muted);
+            canvas.hit({144, metaY - 12, 150, 44}, "comments:replies:" + id, label);
         }
         if (truncated || expanded) {
             const auto label = expanded ? QStringLiteral("收起") : QStringLiteral("展开全文");
-            c.text(label, 313, metaY, 12, 60, "regular", c.muted);
-            c.hit({305, metaY - 12, 68, 44}, "comments:expand:" + id, label);
+            canvas.text(label, 313, metaY, 12, 60, "regular", canvas.muted);
+            canvas.hit({305, metaY - 12, 68, 44}, "comments:expand:" + id, label);
         }
 
         double afterMeta = metaY + 24;
@@ -124,7 +123,7 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
             QVector<QStringList> wrapped;
             double blockHeight = 12;
             for (const auto &replyValue : replies) {
-                const auto replyLines = c.wrap(replyText(replyValue.toObject()), 297, 12);
+                const auto replyLines = canvas.wrap(replyText(replyValue.toObject()), 297, 12);
                 wrapped.append(replyLines);
                 blockHeight += replyLines.size() * 20 + 6;
             }
@@ -145,27 +144,101 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
             if (!statusText.isEmpty()) {
                 blockHeight += 24;
             }
-            c.fill({58, blockTop, 315, blockHeight}, c.surface);
+            canvas.fill({58, blockTop, 315, blockHeight}, canvas.surface);
             double replyY = blockTop + 8;
             for (const auto &replyLines : wrapped) {
                 for (const auto &line : replyLines) {
-                    c.text(line, 68, replyY, 12, 297, "regular", c.muted);
+                    canvas.text(line, 68, replyY, 12, 297, "regular", canvas.muted);
                     replyY += 20;
                 }
                 replyY += 6;
             }
             if (!statusText.isEmpty()) {
-                c.text(statusText, 68, replyY + 1, 12, 293, "regular", c.muted);
+                canvas.text(statusText, 68, replyY + 1, 12, 293, "regular", canvas.muted);
                 if (!statusAction.isEmpty()) {
-                    c.hit({58, replyY - 12, 315, 40}, statusAction, statusText);
+                    canvas.hit({58, replyY - 12, 315, 40}, statusAction, statusText);
                 }
             }
             afterMeta = blockTop + blockHeight + 10;
         }
 
         const auto rowBottom = afterMeta + 6;
-        c.fill({20, rowBottom, 353, .6}, c.line);
+        canvas.fill({20, rowBottom, 353, .6}, canvas.line);
+        return rowBottom;
+    };
 #ifdef Q_OS_ANDROID
+    struct CachedRow {
+        QJsonObject item;
+        QJsonArray commands,hits;
+        double bottom=0;
+    };
+    const bool cacheEnabled=(Rmd15::mask()&1) && c.textScaleForCache()==1.;
+    static thread_local QHash<QString,CachedRow> rows;
+    static thread_local QJsonArray style;
+    static thread_local const void *owner=nullptr;
+    if (cacheEnabled) {
+        const QJsonArray key{c.unit,c.ink,c.muted,c.line,c.surface,c.raised};
+        if (style!=key || owner!=c.fontOwnerForCache()) {
+            rows.clear();
+            style=key;
+            owner=c.fontOwnerForCache();
+        }
+    }
+#ifdef RHINE_ANDROID_DIAG
+    static thread_local int builds=0,hits=0,culled=0,edge=0;
+#endif
+#endif
+    for (const auto &value : items) {
+        const auto item = value.toObject();
+#ifdef Q_OS_ANDROID
+        const auto rowStart = c.commands.size();
+        double rowBottom=0;
+        bool replayed=false;
+        const auto id=item.value("id").toString();
+        if (cacheEnabled && !id.isEmpty() && (rows.size()<96 || rows.contains(id))) {
+            auto it=rows.constFind(id);
+            if (it==rows.cend() || it->item!=item) {
+                auto local=c;
+                local.commands={};
+                local.endContent();
+                local.commands={};
+                local.hits={};
+                const double bottom=layoutRow(local,item,0.);
+                rows.insert(id,CachedRow{item,local.commands,local.hits,bottom});
+                it=rows.constFind(id);
+#ifdef RHINE_ANDROID_DIAG
+                ++builds;
+#endif
+            }
+            rowBottom=y+it->bottom;
+            if (rowBottom+64.<158. || y-64.>c.contentBottom) {
+                replayed=true;
+#ifdef RHINE_ANDROID_DIAG
+                ++culled;
+#endif
+            } else if (y>=158.+48. && rowBottom+48.<=std::min(c.contentBottom,c.interactionBottom())) {
+                for (const auto &value:it->commands) {
+                    auto command=value.toArray(); // Comment rows emit fill, image and text.
+                    command.replace(3,command.at(3).toDouble()+y);
+                    c.commands.append(command);
+                }
+                for (const auto &value:it->hits) {
+                    auto hit=value.toObject();
+                    hit["y"]=hit.value("y").toDouble()+y*c.unit;
+                    c.hits.append(hit);
+                }
+                replayed=true;
+#ifdef RHINE_ANDROID_DIAG
+                ++hits;
+#endif
+            }
+        }
+        if (!replayed) {
+            rowBottom=layoutRow(c,item,y);
+#ifdef RHINE_ANDROID_DIAG
+            ++edge;
+#endif
+        }
         // Only annotate complete rows. Keep drawing and hit-testing coordinates intact.
         constexpr bool useCommentTiles = true;
         const auto count = c.commands.size() - rowStart;
@@ -175,10 +248,18 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
             first.append(QJsonObject{{"rmdCommentCount", int(count)}, {"rowY", y}});
             c.commands.replace(rowStart, first);
         }
+#else
+        const double rowBottom=layoutRow(c,item,y);
 #endif
         y = rowBottom + 12;
     }
 
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    if (builds+hits+culled+edge>=4096) {
+        qInfo("RMD_V15 rows builds=%d hits=%d culled=%d fallback=%d",builds,hits,culled,edge);
+        builds=hits=culled=edge=0;
+    }
+#endif
     if (comments["hasMore"].toBool()) {
         if (comments["loadingMore"].toBool()) {
             c.centered("正在加载更多…", 196.5, y + 22, 12, "regular", c.muted);

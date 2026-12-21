@@ -14,7 +14,7 @@ Window {
     // iOS 窗口尺寸跟随屏幕；给桌面保留的最小尺寸在手机上会把布局顶破。
     minimumWidth: ios ? 0 : 320
     minimumHeight: ios ? 0 : 540
-    visible: true
+    visible: Qt.platform.os !== "android" || typeof rhineDeferAndroidShow === "undefined" || !rhineDeferAndroidShow
     property bool windowsFrameless: Qt.platform.os === "windows"
     readonly property bool macosImmersive: Qt.platform.os === "osx"
     flags: (windowsFrameless ? Qt.FramelessWindowHint : 0) | (macosImmersive ? (Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint) : 0) | Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint | Qt.WindowFullscreenButtonHint

@@ -149,7 +149,7 @@ class MusicLibrary : public QObject {
     void cancelPersonalRefresh();
     int personalRefreshDelayMs = 2000;
     void loadTrackPage(int start);
-    void sameAlbum();
+    void sameAlbum(bool periodic = false);
     void openSongAlbum();
     void loadSongWiki();
     void play(bool byUser = true);
@@ -438,6 +438,12 @@ class MusicLibrary : public QObject {
     QHash<QString, Cooldown> m_cooldowns;
     quint64 m_generation = 0;
     quint64 m_selectionGeneration = 0;
+#ifdef Q_OS_ANDROID
+    bool m_v15LocalAlbumValid = false;
+    QJsonValue m_v15LocalAlbumId;
+    quint64 m_v15LocalSelection = 0;
+    QJsonArray m_v15LocalTracks;
+#endif
     quint64 m_collectionPlayGeneration = 0;
     quint64 m_accountGeneration = 0;
     quint64 m_directoryGeneration = 0;

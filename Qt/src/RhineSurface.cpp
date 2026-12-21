@@ -10,6 +10,7 @@
 #include "render/HudDirtyRect.h"
 #include "RhineBands.h"
 #include "Rmd14.h"
+#include "Rmd15.h"
 #include "Rmd14List.h"
 #include <QSGRendererInterface>
 #include <unistd.h>
@@ -77,7 +78,7 @@ struct Plane final : QSGSimpleTextureNode {
         if (lastSize==size && texture->textureSize()==grid && keys==images) {
             const auto d=RhineRender::hudDirtyRect(previous,ops,QSizeF(size.width()/stageScale,1080.));
             if (d.equal) return 0;
-            if (!d.full && !d.rect.isEmpty()) {
+            if (!(Rmd15::mask() & 32) && !d.full && !d.rect.isEmpty()) {
                 QRectF r(d.rect.x()*stageScale,d.rect.y()*stageScale,
                          d.rect.width()*stageScale,d.rect.height()*stageScale);
                 auto pad=r.adjusted(-2,-2,2,2);

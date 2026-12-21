@@ -28,6 +28,10 @@ class ResponsiveHudCanvas {
     double height;
     double unit;
     bool v11WholeRail = false;
+#ifdef Q_OS_ANDROID
+    double textScaleForCache() const { return m_glyphs.textScale(); }
+    const void *fontOwnerForCache() const { return &m_glyphs; }
+#endif
     double contentBottom = 693;
     void setInteractionBottom(double value) {
         m_interactionBottom = value;

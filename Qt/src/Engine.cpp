@@ -8,6 +8,8 @@
 #ifdef Q_OS_ANDROID
 #include "AndroidWindow.h"
 #include "RmdV13.h"
+#include "Rmd15.h"
+#include "Rmd15Vsync.h"
 #include "Rmd14Hint.h"
 #endif
 #include "AppStorage.h"
@@ -333,6 +335,7 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
 }
 Engine::~Engine() {
 #ifdef Q_OS_ANDROID
+    if (Rmd15::mask() & 16) Rmd15::phase().stop();
     Rmd14::gui().stop();
 #endif
     timer.stop();
@@ -892,6 +895,7 @@ void Engine::setVisible(bool value) {
     m_visible = value;
 #ifdef Q_OS_ANDROID
     if (!value) Rmd14::gui().stop();
+    if (!value && (Rmd15::mask() & 16)) Rmd15::phase().stop();
 #endif
     m_gamepad.setEnabled(value);
     if (!value) {
@@ -1095,6 +1099,13 @@ void Engine::publishHudFrame() {
 }
 void Engine::tick() {
     RMD_HUD_SCOPE(rmdTimer, "tick");
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    static thread_local const bool logged = [] {
+        qInfo("RMD_V15 guiTid=%ld",long(syscall(__NR_gettid)));
+        return true;
+    }();
+    Q_UNUSED(logged);
+#endif
 #ifdef RHINE_ANDROID_DIAG
     if (!m_visible) {
         RhineRender::hudPaintStats().hiddenTicks.fetch_add(1, std::memory_order_relaxed);
@@ -1334,6 +1345,28 @@ void Engine::tick() {
         rmdNextNs = 0;
     }
 #endif
+#ifdef Q_OS_ANDROID
+    if (Rmd15::mask() & 16) {
+        if (fixedMs<=0 && m_visible && compact && m_width<m_height &&
+            app->hud.modal=="discover" && movingHud && !hudTransition &&
+            displayPeriodNs>=7500000 && displayPeriodNs<=10000000) {
+            const auto previous=intervalMs;
+            intervalMs=Rmd15::phase().delay(displayPeriodNs,stepNs,intervalMs);
+#ifdef RHINE_ANDROID_DIAG
+            static thread_local int samples=0,changed=0;
+            changed+=int(intervalMs!=previous);
+            if (++samples==120) {
+                qInfo("RMD_V15 phase samples=120 changed=%d",changed);
+                samples=changed=0;
+            }
+#else
+            Q_UNUSED(previous);
+#endif
+        } else {
+            Rmd15::phase().stop();
+        }
+    }
+#endif
     timer.setInterval(fixedMs > 0 ? fixedMs : intervalMs);
 #ifdef Q_OS_ANDROID
     rmdDueNs = clock.nsecsElapsed() + qint64(timer.interval()) * 1000000;
@@ -1359,7 +1392,8 @@ void Engine::tick() {
         timer.stop();
         m_sleeping = true;
 #ifdef Q_OS_ANDROID
-    Rmd14::gui().stop();
+        Rmd14::gui().stop();
+        if (Rmd15::mask() & 16) Rmd15::phase().stop();
 #endif
         emit stateChanged();
     }
@@ -3120,7 +3154,8 @@ void Engine::step(double time) {
     // Supply conservative full damage to any secondary observer.
     auto compareHud = [&](const QJsonArray &before,const QJsonArray &after) {
 #ifdef Q_OS_ANDROID
-        if ((RmdV13::mask() & 2) && compact && app->hud.modal=="discover") {
+        if (compact && ((RmdV13::mask() & 2 && app->hud.modal=="discover") ||
+                        (Rmd15::mask() & 8 && m_width<m_height))) {
             RhineRender::HudDirtyResult result;
             result.equal = (before==after);
             result.full = !result.equal;

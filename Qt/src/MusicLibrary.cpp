@@ -1,4 +1,5 @@
 #include "MusicLibrary.h"
+#include "Rmd15.h"
 #include "storage/RenderCacheStorage.h"
 #include "ProviderRegistry.h"
 #include "MusicData.h"
@@ -88,6 +89,9 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
     restoreCachedAccount();
     local = std::make_unique<LocalMusicLibrary>(QString(), host->offline || !PlatformFeatures::LocalMusic);
     connect(local.get(), &LocalMusicLibrary::changed, this, [this] {
+#ifdef Q_OS_ANDROID
+        m_v15LocalAlbumValid = false;
+#endif
         if (isLocal()) {
             refreshLocal();
         }
@@ -1667,10 +1671,28 @@ void MusicLibrary::loadTrackPage(int start) {
         valid(m_selectionGeneration, &m_selectionGeneration));
 }
 
-void MusicLibrary::sameAlbum() {
+void MusicLibrary::sameAlbum(bool periodic) {
+#ifndef Q_OS_ANDROID
+    Q_UNUSED(periodic);
+#endif
     if (isLocal()) {
-        tracks = local->tracks({{"kind", "album"}, {"id", current.value("albumID")}});
+        const auto albumId = current.value("albumID");
+#ifdef Q_OS_ANDROID
+        if (periodic && (Rmd15::mask() & 8) && m_v15LocalAlbumValid && albumLoaded &&
+            m_v15LocalAlbumId==albumId && m_v15LocalSelection==m_selectionGeneration &&
+            tracks==m_v15LocalTracks) return;
+        const auto generation=m_selectionGeneration;
+#endif
+        tracks = local->tracks({{"kind", "album"}, {"id", albumId}});
         albumLoaded = true;
+#ifdef Q_OS_ANDROID
+        if (Rmd15::mask() & 8) {
+            m_v15LocalAlbumValid = true;
+            m_v15LocalAlbumId = albumId;
+            m_v15LocalSelection = generation;
+            m_v15LocalTracks = tracks;
+        }
+#endif
         changed();
         return;
     }

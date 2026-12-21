@@ -1,6 +1,8 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
 #include "Glyphs.h"
+#include "Rmd15.h"
+#include <QtMath>
 #include <QFile>
 #include <QCoreApplication>
 #include <QThread>
@@ -944,6 +946,66 @@ bool Glyphs::drawCommentTile(QPainter &p, const QJsonArray &commands, qsizetype 
 }
 #endif
 
+namespace {
+void drawFrostedFace(QPainter &painter, const QRectF &rect, const QColor &tint, double corner) {
+    QLinearGradient face(rect.topLeft(), rect.bottomLeft());
+    face.setColorAt(0., tint.lighter(116));
+    face.setColorAt(1., tint.darker(106));
+    auto edge = qGray(tint.rgb()) < 128 ? tint.lighter(158) : tint.darker(123);
+    edge.setAlphaF(tint.alphaF() * .58);
+    constexpr double edgeWidth = 1.;
+    painter.save();
+    painter.setPen(QPen(edge, edgeWidth));
+    painter.setBrush(face);
+    const double radius = std::max(0., corner - edgeWidth / 2.);
+    painter.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), radius, radius);
+    painter.restore();
+}
+
+#ifdef Q_OS_ANDROID
+bool drawBakedFace(QPainter &painter, const QRectF &rect, const QColor &tint, double radius) {
+    if (painter.opacity()!=1. || painter.compositionMode()!=QPainter::CompositionMode_SourceOver ||
+        rect.width()<2. || rect.height()<2.) return false;
+    const auto t = painter.deviceTransform();
+    if (t.type()>QTransform::TxScale || t.m11()<=0. || t.m22()<=0.) return false;
+    const double width=rect.width()*t.m11(), height=rect.height()*t.m22();
+    if (!(width>=1 && height>=1 && width<=1536 && height<=768 && width*height<=393216))
+        return false;
+    const QSize pixels(qCeil(width),qCeil(height));
+    const auto key=QString::number(tint.rgba64().red())+"/"+QString::number(tint.rgba64().green())+"/"+
+        QString::number(tint.rgba64().blue())+"/"+QString::number(tint.rgba64().alpha())+"/"+
+        QString::number(rect.width(),'g',17)+"/"+QString::number(rect.height(),'g',17)+"/"+
+        QString::number(radius,'g',17)+"/"+QString::number(pixels.width())+"/"+
+        QString::number(pixels.height())+"/"+QString::number(int(painter.renderHints()));
+    static thread_local QCache<QString,QImage> tiles(4*1024*1024);
+    const auto *cached=tiles.object(key);
+    const bool hit=cached!=nullptr;
+    if (!cached) {
+        QImage image(pixels,QImage::Format_ARGB32_Premultiplied);
+        if (image.isNull()) return false;
+        image.fill(Qt::transparent);
+        QPainter bake(&image);
+        bake.setRenderHints(painter.renderHints());
+        bake.scale(pixels.width()/rect.width(),pixels.height()/rect.height());
+        drawFrostedFace(bake,QRectF(QPointF(),rect.size()),tint,radius);
+        bake.end();
+        const int cost=int(image.sizeInBytes())+256;
+        if (!tiles.insert(key,new QImage(std::move(image)),cost)) return false;
+        cached=tiles.object(key);
+    }
+#ifdef RHINE_ANDROID_DIAG
+    static thread_local int calls=0,hits=0;
+    hits+=int(hit);
+    if (++calls==120) {qInfo("RMD_V15 glass uses=120 hits=%d",hits);calls=hits=0;}
+#else
+    Q_UNUSED(hit);
+#endif
+    painter.drawImage(rect,*cached);
+    return true;
+}
+#endif
+}
+
 void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
                             bool cacheText) {
     RMD_HUD_SCOPE(rmdTimer, "glyphLock");
@@ -1267,20 +1329,11 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 ++culled;
                 continue;
             }
-            // 在现有 HUD 内柔化背景反差，沿上缘保留轻微的受光变化。
             const auto tint = color(a[1]);
-            QLinearGradient face(rect.topLeft(), rect.bottomLeft());
-            face.setColorAt(0., tint.lighter(116));
-            face.setColorAt(1., tint.darker(106));
-            auto edge = qGray(tint.rgb()) < 128 ? tint.lighter(158) : tint.darker(123);
-            edge.setAlphaF(tint.alphaF() * .58);
-            constexpr double edgeWidth = 1.;
-            c.save();
-            c.setPen(QPen(edge, edgeWidth));
-            c.setBrush(face);
-            const double radius = std::max(0., n(6) - edgeWidth / 2.);
-            c.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), radius, radius);
-            c.restore();
+#ifdef Q_OS_ANDROID
+            if ((Rmd15::mask() & 2) && drawBakedFace(c,rect,tint,n(6))) continue;
+#endif
+            drawFrostedFace(c,rect,tint,n(6));
         } else if (op == "vertical-mask") {
             const QRectF rect(n(2), n(3), n(4), n(5));
             if (outside(rect)) {

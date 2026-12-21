@@ -21,7 +21,7 @@ inline int mode() {
         char *end=nullptr;
         const auto val=std::strtol(s,&end,10);
         if (s[0] && end && !*end && val>=0 && val<=31) return int(val);
-        return mt()?15:0;
+        return mt()?14:0;
     }();
     return value;
 }
