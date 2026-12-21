@@ -1,4 +1,7 @@
 #include "ResponsiveHudCanvas.h"
+#include "Rmd14.h"
+#include <array>
+#include <QDebug>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -178,6 +181,32 @@ void ResponsiveHudCanvas::text(QString v, double x, double y, double size, doubl
     if ((!v11WholeRail && m_content && (y + size < m_clipTop || y > contentBottom)) || v.isEmpty() || width <= 0) {
         return;
     }
+#ifdef Q_OS_ANDROID
+    // Cache the fitting result, never the screen location, colour or hit region.
+    if ((Rmd14::mode()&4) && m_content && v.size()<=512 && weight.size()<=48) {
+        struct Slot {
+            const Glyphs *owner=nullptr;
+            QString input,weight,output;
+            double size=0,width=0,scale=0;
+        };
+        static thread_local std::array<Slot,512> slots14;
+        auto &s=slots14[qHash(v)%slots14.size()];
+        const double scale=m_glyphs.textScale();
+        const bool hit=s.owner==&m_glyphs && s.input==v && s.weight==weight &&
+            s.size==size && s.width==width && s.scale==scale;
+        if (!hit) s=Slot{&m_glyphs,v,weight,fitText(v,size,width,weight),size,width,scale};
+#ifdef RHINE_ANDROID_DIAG
+        static thread_local int calls=0,hits=0;
+        hits+=int(hit);
+        if (++calls==4096) {
+            qInfo("RMD_V14 fit calls=4096 hits=%d",hits);
+            calls=hits=0;
+        }
+#endif
+        commands.append(QJsonArray{"text",s.output,x,y,size,weight,0,c.isEmpty()?ink:c});
+        return;
+    }
+#endif
     commands.append(QJsonArray{"text", fitText(std::move(v), size, width, weight), x, y, size, weight, 0,
                                c.isEmpty() ? ink : c});
 }

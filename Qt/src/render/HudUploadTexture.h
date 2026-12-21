@@ -44,6 +44,10 @@ class HudUploadTexture final : public QSGTexture {
     QSize textureSize() const override {
         return canvas.size();
     }
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    quint64 v14Bytes() const { return uploadedBytes; }
+    quint64 v14Uploads() const { return uploads; }
+#endif
     bool hasAlphaChannel() const override {
         return true;
     }

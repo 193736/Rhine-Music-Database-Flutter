@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "Rmd14.h"
 #include "render/HudLayers.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -335,6 +336,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                                : 158;
         m_compactStaticEnd = int(c.commands.size());
         c.beginContent(contentTop);
+#ifdef Q_OS_ANDROID
+        if (comments) Rmd14::mark(c.commands,m_scroll,1);
+        else if (modal=="search" || modal=="saved" || modal=="audio-cache" ||
+                 (m_collection && modal.isEmpty() && !m_song))
+            Rmd14::mark(c.commands,m_scroll,3);
+#endif
         if (queuePage) {
             end = queue(c, newScope, source);
         } else if (modal == "audio-cache") {

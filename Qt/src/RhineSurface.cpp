@@ -9,11 +9,32 @@
 #include "render/HudUploadTexture.h"
 #include "render/HudDirtyRect.h"
 #include "RhineBands.h"
+#include "Rmd14.h"
+#include "Rmd14List.h"
+#include <QSGRendererInterface>
+#include <unistd.h>
+#include <sys/syscall.h>
 
 namespace {
 struct Plane final : QSGSimpleTextureNode {
     QJsonArray previous;
     QList<qint64> images;
+    QStringList imageKeys;
+    int paints14=0, fast14=0;
+    quint64 bytes14=0, uploads14=0;
+    void sample14(const char *plane) {
+#ifdef RHINE_ANDROID_DIAG
+        auto *tx=static_cast<RhineRender::HudUploadTexture*>(texture());
+        const auto bytes=tx->v14Bytes(), uploads=tx->v14Uploads();
+        qInfo("RMD_V14 plane=%s draws=%d fast=%d queuedBytes=%llu queuedUploads=%llu",
+              plane,paints14,fast14,static_cast<unsigned long long>(bytes-bytes14),
+              static_cast<unsigned long long>(uploads-uploads14));
+        bytes14=bytes; uploads14=uploads;
+        paints14=fast14=0;
+#else
+        Q_UNUSED(plane);
+#endif
+    }
     QSizeF lastSize;
     explicit Plane(QRhi *rhi) {
         setTexture(new RhineRender::HudUploadTexture(rhi));
@@ -25,12 +46,30 @@ struct Plane final : QSGSimpleTextureNode {
         const double stageScale=size.height()/1080.;
         const double sx=grid.width()/size.width(), sy=grid.height()/size.height();
         auto texture=static_cast<RhineRender::HudUploadTexture*>(this->texture());
+        const bool fast=(Rmd14::mode()&8) && !known;
+        if (fast && lastSize==size && texture->textureSize()==grid &&
+            imageKeys.size()==images.size() && previous==ops) {
+            bool same=true;
+            for (qsizetype i=0;i<imageKeys.size();++i)
+                if (image(imageKeys.at(i))!=images.at(i)) {same=false;break;}
+            if (same) {
+#ifdef RHINE_ANDROID_DIAG
+                ++fast14;
+#endif
+                return 0;
+            }
+        }
+        QStringList nextKeys;
         QList<qint64> keys;
         if (known) keys=*known;
         else for (const auto &v:ops) {
             auto c=v.toArray();
             const auto op=c.at(0).toString();
-            if (op=="image" || op=="rounded-image") keys.append(image(c.at(1).toString()));
+            if (op=="image" || op=="rounded-image") {
+                const auto key=c.at(1).toString();
+                if (fast) nextKeys.append(key);
+                keys.append(image(key));
+            }
         }
         // Diff against the last frame actually consumed, never an intermediate GUI tick.
         const QRect canvas(QPoint(),grid);
@@ -55,6 +94,10 @@ struct Plane final : QSGSimpleTextureNode {
         setSourceRect(QRectF(QPointF(),QSizeF(grid)));
         markDirty(QSGNode::DirtyMaterial);
         previous=ops; images=keys; lastSize=size;
+        imageKeys=nextKeys;
+#ifdef RHINE_ANDROID_DIAG
+        ++paints14;
+#endif
         return qint64(area.width())*area.height();
     }
 };
@@ -62,6 +105,8 @@ struct SurfaceRoot final : QSGTransformNode {
     Plane *back=nullptr,*front=nullptr;
     V10Layer *rails=nullptr;
     bool layered;
+    int lastKind=-1;
+    double scale14=-1;
     int count=0;
     qint64 elapsed=0,peak=0,pixels=0;
     explicit SurfaceRoot(QRhi *rhi,bool split):layered(split) {
@@ -123,6 +168,11 @@ QSGNode *RhineSurface::updatePaintNode(QSGNode *old,UpdatePaintNodeData *) {
     if (!root || m_reset || root->layered!=split) {
         delete root;
         root=new SurfaceRoot(rhi,split);
+#ifdef RHINE_ANDROID_DIAG
+        qInfo("RMD_V14 mask=%d v13=%d mt=%d renderTid=%ld api=%d",Rmd14::mode(),
+              RmdV13::mask(),int(Rmd14::mt()),long(syscall(__NR_gettid)),
+              int(win->rendererInterface()->graphicsApi()));
+#endif
         m_reset=false;
     }
     const int pct=qEnvironmentVariableIntValue("RHINE_HUD_TEXTURE_SCALE");
@@ -139,8 +189,21 @@ QSGNode *RhineSurface::updatePaintNode(QSGNode *old,UpdatePaintNodeData *) {
     const auto &commands=split?e->hudDynamicCommands():e->commands();
     V10Frame frame;
     bool retained=false;
-    if (split && width()<height() && e->state().value("modal").toString()=="discover" &&
-        v10Enabled() && frame.split(commands,frontGrid,logical,getImage)) {
+    int page14=0;
+    bool parsed=false;
+    const double fontScale14=e->glyphs()->textScale();
+    if (split && width()<height() && v10Enabled()) {
+        if (e->state().value("modal").toString()=="discover")
+            parsed=frame.split(commands,frontGrid,logical,getImage);
+        else if ((Rmd14::mode()&18) && fontScale14==1.)
+            parsed=splitV14(frame,commands,frontGrid,logical,getImage,page14);
+    }
+    if (root->lastKind!=page14 || root->scale14!=fontScale14) {
+        root->dropRails();
+        root->lastKind=page14;
+        root->scale14=fontScale14;
+    }
+    if (parsed) {
         if (!root->rails) {
             root->rails=new V10Layer;
             root->insertChildNodeBefore(root->rails,root->front);
@@ -163,6 +226,11 @@ QSGNode *RhineSurface::updatePaintNode(QSGNode *old,UpdatePaintNodeData *) {
               static_cast<unsigned long long>(m_v13Consumed),static_cast<unsigned long long>(m_v13Merged));
         m_v13Merged=0;
         auto r=root->rails;
+        if (root->back) root->back->sample14("static");
+        root->front->sample14("front");
+        qInfo("RMD_V14 list=%d retained=%d tileBytesEstimate=%llu reverse=%d deferred=%d",
+              page14,int(retained),static_cast<unsigned long long>(r?r->texels*4:0),
+              r?r->reverseHits:0,r?r->deferred:0);
         qInfo("RMD_V12 surface frames=60 layered=%d rails=%d cpuMs=%.3f peakMs=%.3f pixels=%.0f hits=%d builds=%d",
               int(split),int(retained),root->elapsed/60e6,root->peak/1e6,
               (root->pixels+(r?r->texels:0))/60.,r?r->hits:0,r?r->builds:0);

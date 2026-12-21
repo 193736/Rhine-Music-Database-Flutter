@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "Rmd14.h"
 #include <algorithm>
 
 namespace {
@@ -428,6 +429,9 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
 
     m_compactStaticEnd = int(c.commands.size());
     c.beginContent(contentTop);
+#ifdef Q_OS_ANDROID
+    Rmd14::mark(c.commands,offset,2);
+#endif
     if (page.showCategories) {
         categoryIndex(c, page.categories, contentTop + indexInset - offset, categoryHeight,
                       source["providerName"].toString(), page.focus);

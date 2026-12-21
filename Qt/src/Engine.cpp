@@ -8,6 +8,7 @@
 #ifdef Q_OS_ANDROID
 #include "AndroidWindow.h"
 #include "RmdV13.h"
+#include "Rmd14Hint.h"
 #endif
 #include "AppStorage.h"
 #include "ArchiveKeyboard.h"
@@ -238,6 +239,9 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
         }
     });
     timer.setTimerType(Qt::PreciseTimer);
+#ifdef Q_OS_ANDROID
+    Rmd14::gui().prepare();
+#endif
     connect(&timer, &QTimer::timeout, this, &Engine::tick);
     m_archiveSwipeTimer.setSingleShot(true);
     m_archiveSwipeTimer.setTimerType(Qt::PreciseTimer);
@@ -328,6 +332,9 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     }
 }
 Engine::~Engine() {
+#ifdef Q_OS_ANDROID
+    Rmd14::gui().stop();
+#endif
     timer.stop();
     mediaTimer.stop();
     m_archiveSpineTimer.stop();
@@ -883,6 +890,9 @@ void Engine::setVisible(bool value) {
         return;
     }
     m_visible = value;
+#ifdef Q_OS_ANDROID
+    if (!value) Rmd14::gui().stop();
+#endif
     m_gamepad.setEnabled(value);
     if (!value) {
 #ifdef Q_OS_DARWIN
@@ -1091,6 +1101,20 @@ void Engine::tick() {
     }
 #endif
     const qint64 enterNs = clock.nsecsElapsed();
+#if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
+    if (rmdDueNs && !rmdWakeNs && rmdTouchNs && enterNs-rmdTouchNs<350000000 &&
+        m_visible && !m_sleeping && rmdNextNs) {
+        static thread_local int samples14=0,miss14=0;
+        static thread_local qint64 sum14=0,peak14=0;
+        const qint64 late14=qMax<qint64>(0,enterNs-rmdDueNs);
+        sum14+=late14; peak14=qMax(peak14,late14); miss14+=int(late14>=2000000);
+        if (++samples14==120) {
+            qInfo("RMD_V14 timer n=120 meanUs=%.1f peakUs=%.1f over2ms=%d",
+                  sum14/120000.,peak14/1000.,miss14);
+            samples14=miss14=0; sum14=peak14=0;
+        }
+    }
+#endif
     if (m_paceEnterNs != 0) {
         const qint64 gap = enterNs - m_paceEnterNs;
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
@@ -1223,6 +1247,12 @@ void Engine::tick() {
     } else if (now - m_lastInput >= 750 && !m_pressed) {
         scene.energyIdle(true);
     }
+#ifdef Q_OS_ANDROID
+    const auto hintNow=clock.nsecsElapsed();
+    Rmd14::gui().before(hintNow,m_visible && compact && m_width<m_height &&
+        displayPeriodNs>0 && displayPeriodNs<=10000000 && rmdTouchNs>0 &&
+        hintNow>=rmdTouchNs && hintNow-rmdTouchNs<350000000);
+#endif
     const qint64 stepStartNs = clock.nsecsElapsed();
     step(m_animationTime);
 #ifdef RHINE_ANDROID_DIAG
@@ -1231,6 +1261,9 @@ void Engine::tick() {
     }
 #endif
     const qint64 stepNs = clock.nsecsElapsed() - stepStartNs;
+#ifdef Q_OS_ANDROID
+    Rmd14::gui().after(stepStartNs+stepNs,stepNs);
+#endif
     m_paceStepSum += stepNs;
     m_paceStepMax = qMax(m_paceStepMax, stepNs);
     ++m_paceTicks;
@@ -1325,6 +1358,9 @@ void Engine::tick() {
         m_frame["mode"] != "boot" && m_temporalFramesRemaining == 0) {
         timer.stop();
         m_sleeping = true;
+#ifdef Q_OS_ANDROID
+    Rmd14::gui().stop();
+#endif
         emit stateChanged();
     }
 }

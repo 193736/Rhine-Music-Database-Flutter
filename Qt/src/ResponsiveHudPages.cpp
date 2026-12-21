@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "Rmd14.h"
 #include "RmdHudScope.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -233,6 +234,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const double slotY = listTop + ArchiveRowHeight;
     m_compactStaticEnd = int(c.commands.size());
     c.beginContent(listTop);
+#ifdef Q_OS_ANDROID
+    Rmd14::mark(c.commands,m_archiveOffset,4);
+#endif
     if (!rows.isEmpty()) {
         auto highlight = c.amber;
         highlight[3] = .14;
