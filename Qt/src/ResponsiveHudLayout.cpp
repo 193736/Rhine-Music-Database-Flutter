@@ -1,5 +1,6 @@
 #include "ResponsiveHudLayout.h"
 #include "Rmd14.h"
+#include "Rmd17.h"
 #include "render/HudLayers.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -830,6 +831,7 @@ bool ResponsiveHudLayout::stopFlick() {
     if (!m_scrollFlick) {
         return false;
     }
+    coast17.invalidate();
     m_scrollFlick.reset();
     if (m_archiveActive) {
         m_archiveReleaseRequested = !m_reduced;
@@ -854,6 +856,9 @@ bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discov
                   curve->velocity,curve->duration*1000.,offset,maximum);
 #endif
         }
+        coast17.invalidate();
+        if ((Rmd17::mask()&8) && curve->smoothCoast && discoverRail.isEmpty() && m_discover)
+            coast17.start();
         m_scrollFlick = ScrollFlick{*curve, discoverRail};
         return true;
     }
@@ -869,16 +874,32 @@ double ResponsiveHudLayout::advanceFlick() {
     const bool vertical = flick.discoverRail.isEmpty();
     const double offset = scrollOffset(flick.discoverRail);
     const double maximum = scrollMaximum(flick.discoverRail);
-    const double next = flick.curve.sample(m_time);
+    // Release-relative time: don't include the interval before finger-up.
+    double sampleTime=m_time;
+    double next=0.;
+    if (coast17.isValid()) {
+        Rmd16::Scope coast("RMD17.coastSample");
+        const auto &curve=flick.curve;
+        sampleTime=curve.start+double(coast17.nsecsElapsed())/1e9;
+        const double end=curve.start+curve.duration;
+        next=curve.sample(sampleTime);
+        // Avoid spending many ticks on a subpixel tail. Land exactly at the
+        // same clamped terminal offset. Do not snap the fast part of a fling.
+        if (sampleTime>=end || (sampleTime>curve.start+curve.duration*.6 &&
+            std::abs(std::clamp(curve.sample(end),0.,maximum)-next)<.10)) {
+            sampleTime=end+1.e-6;
+            next=curve.sample(sampleTime);
+        }
+    } else next=flick.curve.sample(sampleTime);
     const double distance = std::clamp(next, 0., maximum) - offset;
     if (distance != 0.) {
         scroll(distance * m_unit, flick.discoverRail);
     }
-    if (flick.curve.finished(m_time, next, maximum)) {
+    if (flick.curve.finished(sampleTime, next, maximum)) {
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
         if (flick.curve.smoothCoast)
             qInfo("RMD_V11 coastEnd elapsedMs=%.1f edge=%d y=%.2f",
-                  (m_time-flick.curve.start)*1000.,int(next<=0. || next>=maximum),scrollOffset(flick.discoverRail));
+                  (coast17.isValid()?double(coast17.nsecsElapsed())/1e9:m_time-flick.curve.start)*1000.,int(next<=0. || next>=maximum),scrollOffset(flick.discoverRail));
 #endif
         stopFlick();
     }
