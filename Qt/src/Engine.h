@@ -552,6 +552,11 @@ class Engine : public QObject {
     Glyphs m_glyphs;
     QTimer timer, mediaTimer;
 #ifdef Q_OS_ANDROID
+    QMetaObject::Connection rmdSwap16;
+    quint64 rmdEpoch16 = 0;
+    bool rmdPending16 = false;
+#endif
+#ifdef Q_OS_ANDROID
     qint64 rmd13LateNs = 0;
     bool rmd13Armed = false;
 #endif

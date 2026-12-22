@@ -1,5 +1,6 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
+#include "Rmd16.h"
 #include "FrameProfiler.h"
 #include "AppleTransitionPlan.h"
 #include "AudioOutputFormat.h"
@@ -256,6 +257,7 @@ void FrameProfiler::attach(QQuickWindow *window) {
     connect(
         window, &QQuickWindow::beforeSynchronizing, this,
         [this] {
+            Rmd16::begin("RMD16.sync");
             syncTimer.invalidate();
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
             rmdSyncStart = clock.nsecsElapsed();
@@ -269,6 +271,7 @@ void FrameProfiler::attach(QQuickWindow *window) {
     connect(
         window, &QQuickWindow::afterSynchronizing, this,
         [this] {
+            Rmd16::end();
             if (m_enabled.load(std::memory_order_relaxed) && syncTimer.isValid()) {
                 syncNs.store(syncTimer.nsecsElapsed(), std::memory_order_relaxed);
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
@@ -280,6 +283,7 @@ void FrameProfiler::attach(QQuickWindow *window) {
     connect(
         window, &QQuickWindow::beforeRendering, this,
         [this] {
+            Rmd16::begin("RMD16.render");
             renderTimer.invalidate();
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
             rmdRenderStart = clock.nsecsElapsed();
@@ -302,6 +306,7 @@ void FrameProfiler::attach(QQuickWindow *window) {
     connect(
         window, &QQuickWindow::afterRendering, this,
         [this, window] {
+            Rmd16::end();
             if (m_enabled.load(std::memory_order_relaxed) && renderTimer.isValid()) {
                 submitNs.store(renderTimer.nsecsElapsed(), std::memory_order_relaxed);
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
@@ -318,6 +323,7 @@ void FrameProfiler::attach(QQuickWindow *window) {
     connect(
         window, &QQuickWindow::frameSwapped, this,
         [this] {
+            Rmd16::Scope swap16("RMD16.frameSwapped");
             if (!m_enabled.load(std::memory_order_relaxed)) {
                 return;
             }

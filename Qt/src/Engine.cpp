@@ -1,3 +1,4 @@
+#include "Rmd16.h"
 #include <QtGlobal>
 #include "RmdHudScope.h"
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -1098,6 +1099,20 @@ void Engine::publishHudFrame() {
     emit hudUpdated();
 }
 void Engine::tick() {
+    Rmd16::Scope traceTick16("RMD16.tick");
+#ifdef Q_OS_ANDROID
+    static const bool logged16=[] {
+        qInfo("RMD_V16 swapped=%d trace=%d",int(Rmd16::swapped()),int(Rmd16::api().begin && Rmd16::api().end));
+        return true;
+    }();
+    Q_UNUSED(logged16);
+    if (rmdPending16) {
+        Rmd16::Scope fallback(timer.interval()==40 ? "RMD16.watchdog" : "RMD16.inputOverride");
+        disconnect(rmdSwap16);
+        ++rmdEpoch16;
+        rmdPending16=false;
+    }
+#endif
     RMD_HUD_SCOPE(rmdTimer, "tick");
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
     static thread_local const bool logged = [] {
@@ -1396,7 +1411,32 @@ void Engine::tick() {
         if (Rmd15::mask() & 16) Rmd15::phase().stop();
 #endif
         emit stateChanged();
+        return;
     }
+#ifdef Q_OS_ANDROID
+    if (Rmd16::swapped() && compact && movingHud && !rotationOnly && fixedMs<=0 &&
+        displayPeriodNs>0 && (hudTransition || sceneRevision()==previousSceneRevision) &&
+        m_visible && m_started && !m_sleeping && timer.isActive() &&
+        m_renderWindow && m_renderWindow->isExposed()) {
+        const auto epoch=++rmdEpoch16;
+        const auto target=m_renderWindow;
+        rmdPending16=true;
+        rmdDueNs=0;
+        rmdNextNs=0;
+        rmdSwap16=connect(target.data(), &QQuickWindow::frameSwapped, this, [this,epoch,target] {
+            if (!rmdPending16 || epoch!=rmdEpoch16 || !target || target!=m_renderWindow ||
+                !m_started || !m_visible || m_sleeping || !timer.isActive() || timer.interval()!=40)
+                return;
+            rmdPending16=false;
+            Rmd16::Scope callback("RMD16.swapCallback");
+            tick();
+        }, Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+        // Keep isActive() semantics for input/wake. No normal timer tick while armed.
+        timer.start(40);
+        Rmd16::Scope request("RMD16.requestUpdate");
+        target->update();
+    }
+#endif
 }
 void Engine::resize(double width, double height) {
     if (height <= 0 || (m_width == width && m_height == height)) {
@@ -2779,6 +2819,7 @@ QAbstractItemModel *Engine::commentHitModel() {
 }
 
 void Engine::step(double time) {
+    Rmd16::Scope traceStep16("RMD16.step");
     RMD_V4_SCOPE(v4Step, Step);
     RMD_V4_SCOPE(v5Setup, StepSetup);
     RMD_HUD_SCOPE(rmdStep, "step");

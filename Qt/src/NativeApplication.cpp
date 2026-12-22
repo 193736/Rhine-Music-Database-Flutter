@@ -1,5 +1,6 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
+#include "Rmd16.h"
 #include "NativeApplication.h"
 #include "MobileTarget.h"
 #include "PlatformFeatures.h"
@@ -357,7 +358,10 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     }
 #endif
     RMD_V4_SCOPE(v4Commands, Commands);
-    hud.draw(frame, width, time, windowWidth);
+    {
+        Rmd16::Scope traceCommands16("RMD16.hudCommands");
+        hud.draw(frame, width, time, windowWidth);
+    }
     RMD_V4_FINISH(v4Commands);
     // 下一帧采样时生效：竖屏选择专辑页的 3D 文字层不越过列表顶部。
     m_scene->setArchiveTextClip(hud.archiveTextClip());
