@@ -1,4 +1,5 @@
-#include "Rmd16.h"
+#include "Rmd17.h"
+#include <cmath>
 #include <QtGlobal>
 #include "RmdHudScope.h"
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -503,6 +504,10 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
         (event->type() == QEvent::MouseMove && m_pressed) || event->type() == QEvent::Wheel)
         rmdTouchNs = clock.nsecsElapsed();
 #endif
+    if (event->type()==QEvent::TouchBegin || event->type()==QEvent::TouchEnd ||
+        event->type()==QEvent::TouchCancel || event->type()==QEvent::MouseButtonRelease)
+        vertical171=false;
+    if (event->type()==QEvent::TouchCancel) pendingDrag17=0.;
     switch (event->type()) {
     case QEvent::MouseButtonPress:
         m_pressed = true;
@@ -518,6 +523,11 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
         // tick() 的 !m_pressed 休眠门会在每次 TouchUpdate 后把定时器停掉。
         if (event->type() == QEvent::TouchUpdate && compactLayout()) {
             m_pressed = true;
+        }
+        if (vertical171 && event->type()==QEvent::TouchUpdate && compactLayout() &&
+            app->hud.modal=="discover" && m_visible && timer.isActive()) {
+            if (!m_inputPending) wake(WakeSource::HudInput);
+            break;
         }
         if (!coalescingTrackDrag()) {
             wake(windowInput);
@@ -917,6 +927,8 @@ void Engine::setVisible(bool value) {
         m_wheelDelta = m_wheelSteps = 0;
         m_wheelDistance = 0;
         m_wheelRemainingDistance = 0;
+        vertical171=false;
+        pendingDrag17 = 0.;
         timer.stop();
         m_waitingForScene = false;
         m_sleeping = true;
@@ -1106,6 +1118,11 @@ void Engine::tick() {
         return true;
     }();
     Q_UNUSED(logged16);
+    static const bool log17=[] {
+        qInfo("RMD_V171 mask=%d", Rmd17::mask());
+        return true;
+    }();
+    Q_UNUSED(log17);
     if (rmdPending16) {
         Rmd16::Scope fallback(timer.interval()==40 ? "RMD16.watchdog" : "RMD16.inputOverride");
         disconnect(rmdSwap16);
@@ -1201,6 +1218,7 @@ void Engine::tick() {
         displayPeriodNs = qint64(1e9 / (validRefreshRate ? refreshRate : 60.0));
     }
     const quint64 previousSceneRevision = sceneRevision();
+    flushDrag17();
     const bool pointerMustRun = !coalescingTrackDrag() && (m_pointerPending || (!compact && m_pressed));
     const bool inputPending = m_inputPending || m_wheelPending || pointerMustRun;
     // 页面过渡期视为「有工作」：否则 pacing 会因为上一份快照还没被消费而 Skip 掉整帧，
@@ -1442,6 +1460,7 @@ void Engine::resize(double width, double height) {
     if (height <= 0 || (m_width == width && m_height == height)) {
         return;
     }
+    flushDrag17();
     if (m_archiveOverview && compactLayout() != (width < height)) {
         cancelArchiveInput();
     }
@@ -1461,6 +1480,7 @@ void Engine::resize(double width, double height) {
     wake();
 }
 void Engine::action(QString value) {
+    flushDrag17();
     if (m_archiveSwipePlayback) {
         cancelArchiveSwipePlayback();
     }
@@ -1924,7 +1944,18 @@ int Engine::discoverV11Options() const {
     return HudScroll::discoverV11Mask();
 }
 
+void Engine::flushDrag17() {
+    const double distance=pendingDrag17;
+    pendingDrag17=0.;
+    if (distance!=0. && m_visible && compactLayout() && app->hud.modal=="discover") {
+        Rmd16::Scope flush("RMD17.dragFlush");
+        app->hud.dragCompactScroll(distance, QString());
+    }
+}
 void Engine::firstDiscoverDrag(double stageDistance) {
+    Rmd16::Scope marker171("RMD17.firstDrag");
+    vertical171=(Rmd17::mask()&1)!=0;
+    flushDrag17();
     app->hud.dragCompactScroll(stageDistance, QString());
     wake(WakeSource::HudInput);
     // Expedite just the first delta. Keep the normal pacing for subsequent moves.
@@ -1940,16 +1971,40 @@ void Engine::firstDiscoverDrag(double stageDistance) {
 }
 
 bool Engine::stopCompactFlick() {
+    vertical171=false;
+    flushDrag17();
     return app->hud.stopCompactFlick();
 }
 
 void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
+    const bool drag171=discoverRail.isEmpty() && m_visible && compactLayout() &&
+                       app->hud.modal=="discover";
+    Rmd16::Scope event171(drag171 ? "RMD17.dragReceived" : "RMD17.otherDrag");
+    if ((Rmd17::mask()&1) && drag171 &&
+        app->hud.modal=="discover" && std::isfinite(stageDistance) && stageDistance!=0.) {
+        vertical171=true;
+        Rmd16::Scope input("RMD17.dragInput");
+        // Preserve individual clamps at reversals, including after hitting an edge.
+        if (pendingDrag17*stageDistance<0.) flushDrag17();
+        const bool first=pendingDrag17==0.;
+        pendingDrag17+=stageDistance;
+        if (!timer.isActive() || (first && !m_inputPending)) wake(WakeSource::HudInput);
+        return;
+    }
+    flushDrag17();
+    vertical171=false;
     app->hud.dragCompactScroll(stageDistance, discoverRail);
     wake();
 }
 
 void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
+    vertical171=false;
+    flushDrag17();
     if (app->hud.flickCompactScroll(stageVelocity, discoverRail)) {
+        if ((Rmd17::mask()&8) && discoverRail.isEmpty() && app->hud.modal=="discover") {
+            wake(WakeSource::HudInput);
+            return;
+        }
         wake();
     }
 }
@@ -2862,7 +2917,11 @@ void Engine::step(double time) {
     if (compact && scene.mode() == "archive" && app->hud.modal.isEmpty()) {
         app->music.restoreArchiveView();
     }
-    syncArchiveScene();
+    // The inactive, clean branch only writes false to two already-false flags.
+    if (!(Rmd17::mask()&4) || !compact || app->hud.modal!="discover" ||
+        m_archiveScene || m_archiveDirty || app->music.archiveViewing()) {
+        syncArchiveScene();
+    }
     if (applicationTimer.isValid()) {
         scene.timings.archiveSyncMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -3129,6 +3188,18 @@ void Engine::step(double time) {
     // 图形设备在后台可销毁；仅保存当前与可见归位卡片的图片，供恢复时重建纹理。
     const auto musicKey = current["key"].toString("empty");
     submitTextureAdmission(musicKey);
+    // With a single unchanged resident key there is nothing to evict. Never
+    // skip host image lookup, admission, a revision change or multiple keys.
+    const bool light17=(Rmd17::mask()&4) && compact && app->hud.modal=="discover" &&
+                       reuse && !archiveChanged && !hudTransition;
+    const auto resident17=m_musicTextureSnapshot.constFind(musicKey);
+    if (light17 && !coverArrived && m_musicTextures.size()==1 &&
+        m_musicTextures.contains(musicKey) && m_musicTextureSnapshot.size()==1 &&
+        resident17!=m_musicTextureSnapshot.cend() && resident17->item==current &&
+        resident17->cover.cacheKey()==m_coverImage.cacheKey() &&
+        resident17->admitted==m_admission.isAdmitted(musicKey)) {
+        Rmd16::Scope reused("RMD17.textureReuse");
+    } else {
     m_musicTextures[musicKey] = {current, m_coverImage};
     QSet<QString> retainedKeys{musicKey};
     for (const auto &key : m_frame.value("returningMusicKeys").toArray()) {
@@ -3164,6 +3235,7 @@ void Engine::step(double time) {
         auto entry = it.value();
         entry.admitted = m_admission.isAdmitted(it.key());
         m_musicTextureSnapshot.insert(it.key(), entry);
+    }
     }
     RMD_V4_FINISH(v5Scene);
     RMD_V4_SCOPE(v5Diff, HudDiff);
@@ -3346,7 +3418,19 @@ void Engine::step(double time) {
     RMD_V4_FINISH(v6Raw);
     if (!unchanged) {
         RMD_V4_SCOPE(v6Convert, HitConvert);
-        const auto hits = hitArray.toVariantList();
+        const auto hits = [&]() -> QVariantList {
+            if (!light17 || !compactHits || !m_commentHitsActive ||
+                m_hits.size()!=m_commentHitJson.size()) return hitArray.toVariantList();
+            Rmd16::Scope hitScope("RMD17.hits");
+            QVariantList result;
+            result.reserve(hitArray.size());
+            for (qsizetype i=0;i<hitArray.size();++i) {
+                if (i<m_hits.size() && hitArray.at(i)==m_commentHitJson.at(i))
+                    result.append(m_hits.at(i));
+                else result.append(hitArray.at(i).toVariant());
+            }
+            return result;
+        }();
         RMD_V4_FINISH(v6Convert);
         RMD_V4_SCOPE(v6Compare, HitCompare);
         const bool changed = hits != m_hits;

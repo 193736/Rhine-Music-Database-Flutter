@@ -1,5 +1,6 @@
 #include "ResponsiveHudLayout.h"
 #include "Rmd14.h"
+#include "Rmd17.h"
 #include "RmdHudScope.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -929,6 +930,38 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
             // Preserve the original commands for fallback, dirty regions and image retention.
             constexpr bool cacheDiscoverCards = true;
             const auto cardStart = c.commands.size();
+            Card17 *slot17=nullptr;
+            QJsonArray key17;
+            bool replay17=false;
+            bool audit171=false;
+            QJsonArray replay171;
+            if (!disabled171 && wholeRail && (Rmd17::mask()&2) && entry.title.size()<=512 &&
+                entry.artist.size()<=512 && entry.image.size()<=2048) {
+                // Absolute X participates in the key. Only vertical translation is reusable.
+                key17=QJsonArray{entry.section,section.source,section.id,section.featured,entry.index,entry.kind,entry.title,
+                    entry.artist,entry.image,entry.imageAspect,card.x(),card.width(),card.height(),
+                    c.unit,c.textScaleForCache(),panel,secondary,line,ink,muted,separator};
+                auto &slot=cards17[(qHash(section.id)+size_t(position))%cards17.size()];
+                slot17=&slot;
+                if (slot.owner==c.fontOwnerForCache() && slot.key==key17 && !slot.ops.isEmpty()) {
+                    Rmd16::Scope replay("RMD17.cardReuse");
+                    audit171=(slot.uses++ % 64u)==0;
+                    const double dy=card.y()-slot.y;
+                    for (qsizetype i=0;i<slot.ops.size();++i) {
+                        auto cmd=slot.ops.at(i).toArray();
+                        const auto op=cmd.at(0).toString();
+                        if (op!="save" && op!="restore" && dy!=0.) {
+                            const int yi=op=="clip" ? 2 : 3;
+                            cmd.replace(yi,cmd.at(yi).toDouble()+dy);
+                        }
+                        if (audit171) replay171.append(cmd);
+                        else c.commands.append(cmd);
+                    }
+                    replay17=!audit171;
+                }
+            }
+            if (!replay17) {
+            Rmd16::Scope build17("RMD17.cardBuild");
 #endif
             c.fill(card, panel);
             c.border(card, line);
@@ -944,6 +977,49 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                        textWidth, "regular", muted);
             }
 #ifdef Q_OS_ANDROID
+            if (slot17) {
+                QJsonArray ops;
+                for (qsizetype i=cardStart;i<c.commands.size();++i) {
+                    const auto cmd=c.commands.at(i).toArray();
+                    const auto op=cmd.at(0).toString();
+                    if (op!="save" && op!="restore" && !cmd.at(op=="clip"?2:3).isDouble()) {
+                        ops=QJsonArray{}; break;
+                    }
+                    if (op!="save" && op!="restore" && op!="clip" && op!="text" &&
+                        op!="image" && op!="fill") {ops=QJsonArray{};break;}
+                    ops.append(cmd);
+                }
+                if (audit171) {
+                    // Original commands are already in c.commands. Never publish a failed probe.
+                    Rmd16::Scope check171("RMD17.cardAudit");
+                    bool ok=!ops.isEmpty() && ops.size()==replay171.size();
+                    for (qsizetype j=0;ok && j<ops.size();++j) {
+                        const auto ref=ops.at(j).toArray();
+                        auto cached=replay171.at(j).toArray();
+                        const auto op=ref.at(0).toString();
+                        if (op!="save" && op!="restore") {
+                            const int yi=op=="clip" ? 2 : 3;
+                            if (cached.size()<=yi || ref.size()<=yi ||
+                                !cached.at(yi).isDouble() || !ref.at(yi).isDouble() ||
+                                !(std::abs(cached.at(yi).toDouble()-ref.at(yi).toDouble())<=1.e-7)) {
+                                ok=false;
+                                break;
+                            }
+                            cached.replace(yi,ref.at(yi));
+                        }
+                        ok=(cached==ref);
+                    }
+                    if (!ok) {
+                        Rmd16::Scope failed171("RMD17.cardMismatch");
+                        disabled171=true;
+                        for (auto &item:cards17) item=Card17{};
+                        qWarning("RMD_V171 cardMismatch cacheDisabled=1");
+                    }
+                } else {
+                    *slot17=Card17{c.fontOwnerForCache(),key17,ops,card.y()};
+                }
+            }
+            }
             const auto cardCount = c.commands.size() - cardStart;
             // Page content begins at design y=158. Clip-edge cards use the original path.
             if (cacheDiscoverCards && card.left() >= railViewport.left() &&

@@ -1,5 +1,7 @@
 #pragma once
 #include "ResponsiveHudCanvas.h"
+#include <QElapsedTimer>
+#include <array>
 #include "LyricPronunciation.h"
 #include "SongDetailCard.h"
 #include "CollectionDetailCard.h"
@@ -203,6 +205,17 @@ class ResponsiveHudLayout {
         QString discoverRail;
     };
     std::optional<ScrollFlick> m_scrollFlick;
+    QElapsedTimer coast17;
+#ifdef Q_OS_ANDROID
+    struct Card17 {
+        const void *owner=nullptr;
+        QJsonArray key, ops;
+        double y=0;
+        unsigned uses=0;
+    };
+    std::array<Card17,32> cards17{};
+    bool disabled171=false;
+#endif
     QString m_scope;
     bool m_scopeChanged = false;
     QJsonObject m_fields;

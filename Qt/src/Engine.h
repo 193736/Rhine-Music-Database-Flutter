@@ -551,6 +551,9 @@ class Engine : public QObject {
     void submitTextureAdmission(const QString &musicKey);
     Glyphs m_glyphs;
     QTimer timer, mediaTimer;
+    bool vertical171=false;
+    double pendingDrag17 = 0.;
+    void flushDrag17();
 #ifdef Q_OS_ANDROID
     QMetaObject::Connection rmdSwap16;
     quint64 rmdEpoch16 = 0;
