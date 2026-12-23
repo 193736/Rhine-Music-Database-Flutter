@@ -1,4 +1,5 @@
-#include "Rmd17.h"
+#include "Rmd18.h"
+#include <QInputEvent>
 #include <cmath>
 #include <QtGlobal>
 #include "RmdHudScope.h"
@@ -504,6 +505,13 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
         (event->type() == QEvent::MouseMove && m_pressed) || event->type() == QEvent::Wheel)
         rmdTouchNs = clock.nsecsElapsed();
 #endif
+    if (event->type()==QEvent::TouchBegin || event->type()==QEvent::TouchUpdate ||
+        event->type()==QEvent::TouchEnd || event->type()==QEvent::TouchCancel) {
+        auto &g18=Rmd18::gui();
+        g18.stamp=static_cast<QInputEvent *>(event)->timestamp();
+        ++g18.event;
+        Rmd18::mark("qt",g18.event,g18.stamp,int(event->type()));
+    }
     if (event->type()==QEvent::TouchBegin || event->type()==QEvent::TouchEnd ||
         event->type()==QEvent::TouchCancel || event->type()==QEvent::MouseButtonRelease)
         vertical171=false;
@@ -526,7 +534,9 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
         }
         if (vertical171 && event->type()==QEvent::TouchUpdate && compactLayout() &&
             app->hud.modal=="discover" && m_visible && timer.isActive()) {
-            if (!m_inputPending) wake(WakeSource::HudInput);
+            if (Rmd18::decouple() && !m_sleeping && !m_waitingForScene) {
+                m_lastInput=clock.elapsed();
+            } else if (!m_inputPending) wake(WakeSource::HudInput);
             break;
         }
         if (!coalescingTrackDrag()) {
@@ -1144,6 +1154,9 @@ void Engine::tick() {
     }
 #endif
     const qint64 enterNs = clock.nsecsElapsed();
+    auto &g18=Rmd18::gui();
+    ++g18.tick;
+    Rmd18::mark("tick",g18.tick,g18.drag,rmdDueNs ? (enterNs-rmdDueNs)/1000 : -999999,timer.interval());
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
     if (rmdDueNs && !rmdWakeNs && rmdTouchNs && enterNs-rmdTouchNs<350000000 &&
         m_visible && !m_sleeping && rmdNextNs) {
@@ -1949,6 +1962,9 @@ void Engine::flushDrag17() {
     pendingDrag17=0.;
     if (distance!=0. && m_visible && compactLayout() && app->hud.modal=="discover") {
         Rmd16::Scope flush("RMD17.dragFlush");
+        Rmd18::gui().applied=Rmd18::gui().drag;
+        Rmd18::mark("flush",Rmd18::gui().applied,Rmd18::gui().tick);
+        if (Rmd18::decouple()) m_inputPending=true;
         app->hud.dragCompactScroll(distance, QString());
     }
 }
@@ -1956,6 +1972,7 @@ void Engine::firstDiscoverDrag(double stageDistance) {
     Rmd16::Scope marker171("RMD17.firstDrag");
     vertical171=(Rmd17::mask()&1)!=0;
     flushDrag17();
+    Rmd18::drag(true);
     app->hud.dragCompactScroll(stageDistance, QString());
     wake(WakeSource::HudInput);
     // Expedite just the first delta. Keep the normal pacing for subsequent moves.
@@ -1986,13 +2003,19 @@ void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
         Rmd16::Scope input("RMD17.dragInput");
         // Preserve individual clamps at reversals, including after hitting an edge.
         if (pendingDrag17*stageDistance<0.) flushDrag17();
+        Rmd18::drag(false);
         const bool first=pendingDrag17==0.;
         pendingDrag17+=stageDistance;
-        if (!timer.isActive() || (first && !m_inputPending)) wake(WakeSource::HudInput);
+        if (Rmd18::decouple() && timer.isActive() && !m_sleeping && !m_waitingForScene) {
+            m_lastInput=clock.elapsed();
+            Rmd18::mark("defer",Rmd18::gui().drag);
+        } else if (!timer.isActive() || m_waitingForScene || (first && !m_inputPending))
+            wake(WakeSource::HudInput);
         return;
     }
     flushDrag17();
     vertical171=false;
+    if (drag171) Rmd18::drag(true);
     app->hud.dragCompactScroll(stageDistance, discoverRail);
     wake();
 }
@@ -2875,6 +2898,7 @@ QAbstractItemModel *Engine::commentHitModel() {
 
 void Engine::step(double time) {
     Rmd16::Scope traceStep16("RMD16.step");
+    Rmd18::mark("step",Rmd18::gui().tick,Rmd18::gui().applied,hudRevision(),sceneRevision());
     RMD_V4_SCOPE(v4Step, Step);
     RMD_V4_SCOPE(v5Setup, StepSetup);
     RMD_HUD_SCOPE(rmdStep, "step");
@@ -2968,7 +2992,9 @@ void Engine::step(double time) {
 #endif
     RMD_V4_FINISH(v5Setup);
     RMD_V4_SCOPE(v4App, AppStep);
+    Rmd18::mark("appBegin",Rmd18::gui().tick);
     const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    Rmd18::mark("appEnd",Rmd18::gui().tick);
     RMD_V4_FINISH(v4App);
     RMD_V4_SCOPE(v5Scene, SceneState);
     if (applicationTimer.isValid()) {
@@ -3452,6 +3478,7 @@ void Engine::step(double time) {
     }
     m_commentHitsActive = compactHits;
     RMD_V4_FINISH(v5Hits);
+    Rmd18::mark("done",Rmd18::gui().tick,Rmd18::gui().applied,hudRevision(),sceneRevision());
     if (scene.isProfiling()) {
         scene.timings.engineMs = frameTimer.nsecsElapsed() / 1000000.;
     }

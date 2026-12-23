@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "Rmd18.h"
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -590,6 +591,11 @@ int main(int argc, char **argv) {
     // 托盘实现依赖 QtWidgets（QSystemTrayIcon/QMenu），因此 Linux 也使用 QApplication。
     QApplication application(argc, argv);
 #else
+#ifdef Q_OS_ANDROID
+    const int view18=Rmd18::option("debug.rhine.view18",-1,2);
+    if (view18>=0) qputenv("QT_ANDROID_SURFACE_CONTAINER_TYPE",QByteArray::number(view18));
+    qInfo("RMD_V18 view=%d mode=%d base=%d",view18,Rmd18::mode(),Rmd17::mask());
+#endif
     QGuiApplication application(argc, argv);
 #endif
 #ifdef Q_OS_ANDROID

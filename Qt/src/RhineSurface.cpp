@@ -1,4 +1,5 @@
 #include "RhineSurface.h"
+#include "Rmd18.h"
 #include "RmdV13.h"
 #include <QQuickWindow>
 #include <QElapsedTimer>
@@ -132,6 +133,8 @@ void RhineSurface::setEngine(Engine *e) {
 void RhineSurface::invalidate() {
 #ifdef RHINE_ANDROID_DIAG
     ++m_v13Publish;
+    if (auto e=engine()) Rmd18::mark("publish",m_v13Publish,e->hudRevision(),
+                                       Rmd18::gui().tick,Rmd18::gui().applied);
 #endif
     // Host owns a mutable image cache. Snapshot shared QImage handles on the GUI thread.
     QHash<QString,QImage> next;
@@ -164,6 +167,9 @@ QSGNode *RhineSurface::updatePaintNode(QSGNode *old,UpdatePaintNodeData *) {
     if (!rhi || !e || logical.isEmpty()) {delete old;return nullptr;}
     QElapsedTimer timer;
     timer.start();
+#ifdef RHINE_ANDROID_DIAG
+    Rmd18::mark("consume",m_v13Publish,e->hudRevision(),e->sceneRevision());
+#endif
     const bool split=e->hudLayered();
     auto root=static_cast<SurfaceRoot*>(old);
     if (!root || m_reset || root->layered!=split) {

@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "Rmd18.h"
 #include <QLibraryInfo>
 #ifdef Q_OS_MACOS
 #include <QScreen>
@@ -5231,6 +5232,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             const bool gpuTimingSupported = rhi()->isFeatureSupported(QRhi::Timestamps);
             const double gpuTimeMs =
                 gpuTimingSupported ? cb->lastCompletedGpuTime() * 1000.0 : 0.0;
+            Rmd18::mark("gpu",gpuTimingSupported,int(gpuTimeMs*1000.));
 #ifdef Q_OS_MACOS
             if (renderedReal) {
                 if (useGeneration && sourceAnimating && !presentation->asynchronous() &&

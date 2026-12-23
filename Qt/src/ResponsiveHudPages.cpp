@@ -1,6 +1,7 @@
+#include <utility>
 #include "ResponsiveHudLayout.h"
 #include "Rmd14.h"
-#include "Rmd17.h"
+#include "Rmd18.h"
 #include "RmdHudScope.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -948,6 +949,18 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                     audit171=(slot.uses++ % 64u)==0;
                     const double dy=card.y()-slot.y;
                     for (qsizetype i=0;i<slot.ops.size();++i) {
+                        if ((Rmd18::mode()&4) && slot.yIndex18.size()==slot.ops.size()) {
+                            const int yi=slot.yIndex18.at(i);
+                            const auto original=slot.ops.at(i);
+                            auto &target=audit171 ? replay171 : c.commands;
+                            if (!yi || dy==0.) target.append(original);
+                            else {
+                                auto shifted=original.toArray();
+                                shifted.replace(yi,shifted.at(yi).toDouble()+dy);
+                                target.append(shifted);
+                            }
+                            continue;
+                        }
                         auto cmd=slot.ops.at(i).toArray();
                         const auto op=cmd.at(0).toString();
                         if (op!="save" && op!="restore" && dy!=0.) {
@@ -1016,7 +1029,14 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                         qWarning("RMD_V171 cardMismatch cacheDisabled=1");
                     }
                 } else {
-                    *slot17=Card17{c.fontOwnerForCache(),key17,ops,card.y()};
+                    *slot17=Card17{c.fontOwnerForCache(),key17,ops,card.y(),0,{}};
+                    if (Rmd18::mode()&4) {
+                        for (const auto &v:std::as_const(ops)) {
+                            const auto tag=v.toArray().at(0).toString();
+                            slot17->yIndex18.append(char(tag=="save" || tag=="restore" ? 0 :
+                                                         tag=="clip" ? 2 : 3));
+                        }
+                    }
                 }
             }
             }

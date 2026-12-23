@@ -1,3 +1,4 @@
+#include "Rmd18.h"
 #pragma once
 #ifdef Q_OS_ANDROID
 #include "HudScroll.h"
@@ -222,6 +223,7 @@ struct V10Layer final : QSGClipNode {
                 appendChildNode(tile);
                 rasterized=true;
                 if (b.warm) ++prebuilt;
+                Rmd18::mark("tile",img.sizeInBytes(),b.warm);
                 ++builds; texels+=qint64(img.width())*img.height();
             }
             if (tile->rect()!=b.rect) tile->setRect(b.rect);

@@ -16,6 +16,32 @@ import org.qtproject.qt.android.QtActivityBase
  */
 class MainActivity : QtActivityBase() {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var input18 = 0L
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 29 || !android.os.Trace.isEnabled())
+            return super.dispatchTouchEvent(ev)
+        val id = ++input18
+        android.os.Trace.beginSection("R18.android:$id:${ev.eventTime}:${ev.actionMasked}:${ev.historySize}")
+        try {
+            return super.dispatchTouchEvent(ev)
+        } finally {
+            android.os.Trace.endSection()
+        }
+    }
+
+    private fun inspect18(v: android.view.View) {
+        if (!v.isShown) return
+        val kind = when (v) {
+            is android.view.TextureView -> "texture"
+            is android.view.SurfaceView -> "surface"
+            else -> ""
+        }
+        if (kind.isNotEmpty() && v.width > 0 && v.height > 0)
+            android.util.Log.i("RMD18", "actual=$kind class=${v.javaClass.name} size=${v.width}x${v.height}")
+        if (v is android.view.ViewGroup)
+            for (i in 0 until v.childCount) inspect18(v.getChildAt(i))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口。
@@ -48,6 +74,10 @@ class MainActivity : QtActivityBase() {
 
     override fun onResume() {
         super.onResume()
+        for (delay in longArrayOf(1800L, 4800L, 8800L))
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) inspect18(window.decorView)
+            }, delay)
         RhineWindowBridge.configureWindow(this)
         // Ask for a seamless high refresh rate on the current resolution.
         // Android retains control of power and thermal limits.

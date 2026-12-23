@@ -1,6 +1,6 @@
 #include "ResponsiveHudLayout.h"
 #include "Rmd14.h"
-#include "Rmd17.h"
+#include "Rmd18.h"
 #include "render/HudLayers.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
@@ -881,6 +881,7 @@ double ResponsiveHudLayout::advanceFlick() {
         Rmd16::Scope coast("RMD17.coastSample");
         const auto &curve=flick.curve;
         sampleTime=curve.start+double(coast17.nsecsElapsed())/1e9;
+        Rmd18::mark("coast",qint64((sampleTime-curve.start)*1000000.),qint64(curve.duration*1000000.));
         const double end=curve.start+curve.duration;
         next=curve.sample(sampleTime);
         // Avoid spending many ticks on a subpixel tail. Land exactly at the

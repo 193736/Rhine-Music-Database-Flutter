@@ -1,6 +1,6 @@
 #include <QtGlobal>
 #include "RmdHudScope.h"
-#include "Rmd16.h"
+#include "Rmd18.h"
 #include "FrameProfiler.h"
 #include "AppleTransitionPlan.h"
 #include "AudioOutputFormat.h"
@@ -258,6 +258,8 @@ void FrameProfiler::attach(QQuickWindow *window) {
         window, &QQuickWindow::beforeSynchronizing, this,
         [this] {
             Rmd16::begin("RMD16.sync");
+            static thread_local qint64 serial18=0;
+            Rmd18::mark("sync",++serial18);
             syncTimer.invalidate();
 #if defined(Q_OS_ANDROID) && defined(RHINE_ANDROID_DIAG)
             rmdSyncStart = clock.nsecsElapsed();
@@ -324,6 +326,8 @@ void FrameProfiler::attach(QQuickWindow *window) {
         window, &QQuickWindow::frameSwapped, this,
         [this] {
             Rmd16::Scope swap16("RMD16.frameSwapped");
+            static thread_local qint64 swap18=0;
+            Rmd18::mark("swap",++swap18);
             if (!m_enabled.load(std::memory_order_relaxed)) {
                 return;
             }

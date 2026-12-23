@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../RmdHudScope.h"
+#include "../Rmd18.h"
 
 #include <QImage>
 #include <QPainter>
@@ -114,6 +115,7 @@ class HudUploadTexture final : public QSGTexture {
         }
         uploadedBytes += quint64(dirty.width()) * dirty.height() * 4;
         ++uploads;
+        Rmd18::mark("upload",qint64(dirty.width())*dirty.height()*4,dirty==canvas.rect());
         hudUploadCounters().bytes.fetch_add(quint64(dirty.width()) * dirty.height() * 4);
         hudUploadCounters().uploads.fetch_add(1);
         static const bool probe = qEnvironmentVariableIntValue("RHINE_HUD_PROBE") == 1;

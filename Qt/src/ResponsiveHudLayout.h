@@ -1,6 +1,7 @@
 #pragma once
 #include "ResponsiveHudCanvas.h"
 #include <QElapsedTimer>
+#include <QByteArray>
 #include <array>
 #include "LyricPronunciation.h"
 #include "SongDetailCard.h"
@@ -212,6 +213,7 @@ class ResponsiveHudLayout {
         QJsonArray key, ops;
         double y=0;
         unsigned uses=0;
+        QByteArray yIndex18;
     };
     std::array<Card17,32> cards17{};
     bool disabled171=false;
