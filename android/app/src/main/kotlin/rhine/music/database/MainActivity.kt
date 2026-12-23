@@ -43,20 +43,16 @@ class MainActivity : QtActivityBase() {
             for (i in 0 until v.childCount) inspect18(v.getChildAt(i))
     }
 
+    private var fullHost181 = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口。
-        // 必须在 super.onCreate 之前：QtActivityBase 会在 super 里加载 Qt 库并启动原生应用。
-        if (!ModeLaunchSession.isAllowed(RhineMode.FULL)) {
-            // 同上：任务栈被系统还原时原地恢复，不回入口（否则只剩纯黑窗口，
-            // 且 Qt 库根本没加载，用户看到的就是"进后台再回来黑屏"）。
-            val restored =
-                savedInstanceState != null && ModeLaunchSession.restore(this, RhineMode.FULL)
-            if (!restored) {
-                ModeLaunchSession.startEntry(this)
-                return
-            }
+        // Android can restore the host without a Bundle. restore() checks the
+        // persisted selection before attaching and never changes that selection.
+        val allowed = ModeLaunchSession.isAllowed(RhineMode.FULL)
+        fullHost181 = allowed || ModeLaunchSession.restore(this, RhineMode.FULL)
+        if (fullHost181) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         }
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         // A previous embedded run could have exported this process-wide flag.
         // FullMode must take the normal Qt application path.
         clearEmbeddedFlag()
@@ -67,13 +63,23 @@ class MainActivity : QtActivityBase() {
             android.system.Os.setenv("QT_BLOCK_EVENT_LOOPS_WHEN_SUSPENDED", "0", false)
         } catch (_: Throwable) {
         }
-        ModeLaunchSession.attach(this, RhineMode.FULL)
+        // restore() has already attached a restored host.
+        if (allowed) ModeLaunchSession.attach(this, RhineMode.FULL)
+        // Android requires exactly one superclass call, including the redirect.
         super.onCreate(savedInstanceState)
+        if (isFinishing || isDestroyed) return
+        if (!fullHost181) {
+            android.util.Log.i("Rhine181", "RMD_181_ENTRY")
+            ModeLaunchSession.startEntry(this)
+            return
+        }
+        android.util.Log.i("Rhine181", if (allowed) "RMD_181_FULL" else "RMD_181_RESTORED")
         RhineWindowBridge.configureWindow(this)
     }
 
     override fun onResume() {
         super.onResume()
+        if (!fullHost181 || isFinishing || isDestroyed) return
         for (delay in longArrayOf(1800L, 4800L, 8800L))
             mainHandler.postDelayed({
                 if (!isFinishing && !isDestroyed) inspect18(window.decorView)
@@ -128,9 +134,18 @@ class MainActivity : QtActivityBase() {
         }
     }
 
+    override fun onPause() {
+        // Only this Activity's private Handler is affected.
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onPause()
+    }
+
     override fun onDestroy() {
-        RhineWindowBridge.release(this)
-        ModeLaunchSession.detach(this)
+        mainHandler.removeCallbacksAndMessages(null)
+        if (fullHost181) {
+            RhineWindowBridge.release(this)
+            ModeLaunchSession.detach(this)
+        }
         super.onDestroy()
     }
 
